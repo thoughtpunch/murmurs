@@ -7,8 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from apple_voice_memos import tsrp  # noqa: E402
-from apple_voice_memos.library import utc_offset_minutes  # noqa: E402
+from murmurs import tsrp  # noqa: E402
+from murmurs.library import utc_offset_minutes  # noqa: E402
 
 PAYLOAD = {"attributedString": {"runs": ["Hello", 0, " there.", 1, "Later", 2],
                                 "attributeTable": [{"timeRange": [0.0, 0.4]}, {"timeRange": [0.4, 0.9]},
@@ -67,7 +67,7 @@ class Tsrp(unittest.TestCase):
 class Offset(unittest.TestCase):
     def test_offset_from_filename(self):
         utc = datetime(2026, 12, 6, 22, 15, 40, tzinfo=timezone.utc)
-        self.assertEqual(utc_offset_minutes(utc, "20261206 161540-67CEF09C.qta"), -360)
+        self.assertEqual(utc_offset_minutes(utc, "20261206 161540-ABCD1234.qta"), -360)
         self.assertIsNone(utc_offset_minutes(utc, "renamed.m4a"))
 
 

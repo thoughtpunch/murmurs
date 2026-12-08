@@ -1,6 +1,6 @@
 """Extract Apple's on-device transcript from a Voice Memos recording (.m4a or .qta).
 
-Ported from Voice Vault (voicevault/apple/tsrp.py). Apple stores the transcript as JSON in a
+Ported from Voice Vault. Apple stores the transcript as JSON in a
 ``tsrp`` box (.m4a) or a QuickTime metadata item keyed ``com.apple.VoiceMemos.tsrp`` (.qta)::
 
     {"attributedString": {"runs": [token, attrIndex, token, attrIndex, ...],
@@ -112,9 +112,49 @@ def find_payload(data: bytes) -> bytes | None:
     return data if any(x in data for x in SENTINELS) else None
 
 
+def _walk_file(f, start: int, end: int, depth: int = 0):
+    """Box headers by seeking, never reading box bodies (ported from Voice Vault)."""
+    off = start
+    while off + 8 <= end:
+        f.seek(off)
+        head = f.read(16)
+        if len(head) < 8:
+            return
+        size = struct.unpack(">I", head[:4])[0]
+        typ = head[4:8]
+        header = 8
+        if size == 1:
+            if len(head) < 16:
+                return
+            size = struct.unpack(">Q", head[8:16])[0]
+            header = 16
+        elif size == 0:
+            size = end - off
+        if size < header or off + size > end:
+            return
+        yield typ, off + header, off + size
+        if typ in CONTAINERS and depth < 8:
+            inner = off + header
+            if typ == b"meta":
+                f.seek(inner)
+                if f.read(8)[4:8] != b"hdlr":  # ISO 'meta' is a full box; QuickTime's is not
+                    inner += 4
+            yield from _walk_file(f, inner, off + size, depth + 1)
+        off += size
+
+
 def extract(path: Path) -> dict[str, Any] | None:
-    """The parsed transcript JSON of a recording, or None if it has none."""
-    payload = find_payload(Path(path).read_bytes())
+    """The parsed transcript JSON of a recording, or None if it has none. Reads only the
+    ``tsrp`` box when the file has one; otherwise scans the file (needed for .qta)."""
+    path = Path(path)
+    with open(path, "rb") as f:
+        for typ, s, e in _walk_file(f, 0, path.stat().st_size):
+            if typ == b"tsrp":
+                f.seek(s)
+                parsed = parse_payload(f.read(e - s))
+                if parsed is not None:
+                    return parsed
+    payload = find_payload(path.read_bytes())
     return parse_payload(payload) if payload is not None else None
 
 

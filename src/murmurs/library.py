@@ -1,6 +1,6 @@
 """Read-only access to Apple Voice Memos' CloudRecordings.db.
 
-Ported from Voice Vault (voicevault/apple/db.py). The live database is never copied file by
+Ported from Voice Vault. The live database is never copied file by
 file: it is opened ``mode=ro`` and snapshotted with SQLite's Online Backup API into a temp
 file, and the snapshot is read. Needs Full Disk Access for the program that runs it.
 """

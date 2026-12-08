@@ -1,13 +1,18 @@
 [project]
-name = "apple-voice-memos-sync"
-version = "0.1.0"
-description = "Read Apple Voice Memos and their built-in transcripts, read-only, and export them as text"
+name = "murmurs"
+version = "0.2.0"
+description = "Read, search and export Apple Voice Memos and their built-in transcripts. Read-only library, CLI and MCP server."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+license = "MIT"
+keywords = ["apple", "voice-memos", "transcripts", "mcp", "macos"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3"]
 
 [project.scripts]
-avm-sync = "apple_voice_memos.cli:main"
+murmurs = "murmurs.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]

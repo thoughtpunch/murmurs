@@ -14,7 +14,7 @@ from pathlib import Path
 from .library import Recording, read_recordings, DEFAULT_LIBRARY
 from .tsrp import extract, paragraphs, words_from_payload
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 def stamp(ms: int) -> str:
@@ -50,15 +50,24 @@ def build(rec: Recording) -> dict | None:
         "words": len(words),
         "speakers": "not identified",  # Apple's transcript has no speaker labels
         "text": "\n".join(f"[{stamp(ms)}] {text}" for ms, text in paras),
+        "audio_path": str(rec.path),
         "signature": signature(rec),
     }
 
 
 def run(out: Path, library: Path = DEFAULT_LIBRARY, since: datetime | None = None,
         dry_run: bool = False) -> dict:
-    """Export new or changed memos into out/<year>/<id>.json. Returns counts only."""
+    """Export new or changed memos into out/<year>/<id>.json. Returns counts only. Recordings
+    with no transcript are remembered in out/.skipped.json (by size and mtime) so the next run
+    does not read them again."""
     counts = {"recordings": 0, "in_range": 0, "no_audio_here": 0, "no_transcript": 0,
               "unchanged": 0, "written": 0}
+    skip_path = out / ".skipped.json"
+    try:
+        skipped = json.loads(skip_path.read_text())
+    except (OSError, ValueError):
+        skipped = {}
+    dirty = False
     for rec in read_recordings(library):
         counts["recordings"] += 1
         if since and rec.recorded_at < since:
@@ -67,10 +76,14 @@ def run(out: Path, library: Path = DEFAULT_LIBRARY, since: datetime | None = Non
         if rec.path is None:
             counts["no_audio_here"] += 1
             continue
+        sig = signature(rec)
+        if skipped.get(rec.id) == sig:
+            counts["no_transcript"] += 1
+            continue
         dest = out / f"{rec.recorded_at.year}" / f"{rec.id}.json"
         if dest.exists():
             try:
-                if json.loads(dest.read_text()).get("signature") == signature(rec):
+                if json.loads(dest.read_text()).get("signature") == sig:
                     counts["unchanged"] += 1
                     continue
             except (OSError, ValueError):
@@ -78,17 +91,25 @@ def run(out: Path, library: Path = DEFAULT_LIBRARY, since: datetime | None = Non
         doc = build(rec)
         if doc is None:
             counts["no_transcript"] += 1
+            skipped[rec.id] = sig
+            dirty = True
             continue
         counts["written"] += 1
         if dry_run:
             continue
-        dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = dest.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(doc, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, dest)
+        _write(dest, doc)
+    if dirty and not dry_run:
+        _write(skip_path, skipped)
     return counts
+
+
+def _write(dest: Path, doc: dict) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = dest.with_name(dest.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, dest)
 
 
 def parse_since(value: str) -> datetime:

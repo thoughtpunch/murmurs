@@ -1,79 +1,127 @@
-# apple-voice-memos-sync
+# murmurs
 
-Reads Apple Voice Memos on a Mac, read-only, and exports each recording's **built-in Apple
-transcript** as text. No transcription engine, no network, no dependencies (Python standard
-library only). Audio never leaves the library; only text is written.
+Read, search and export your **Apple Voice Memos** and the transcripts Apple already made for
+them. A Python library, a command line tool and an MCP server for AI assistants.
 
-## Use
+- **No transcription.** Apple transcribes recordings on the device and stores the text inside
+  each audio file. murmurs reads it. Nothing is uploaded and no model runs.
+- **Read-only.** The Voice Memos library is never written.
+- **No dependencies.** Standard library only. The MCP server is an optional extra.
+- macOS, Python 3.10+. Handles both `.m4a` and the newer `.qta` recordings.
+
+## Install
 
 ```sh
-# count only: what would be exported
-PYTHONPATH=src python3 -m apple_voice_memos export --out ~/voice-memos-export --dry-run
-
-# export memos recorded since a date; re-runs write only new or changed memos
-PYTHONPATH=src python3 -m apple_voice_memos export --out ~/voice-memos-export --since 2026-11-08
+git clone https://github.com/thoughtpunch/murmurs && cd murmurs
+uv tool install .            # the `murmurs` command
+uv tool install ".[mcp]"     # with the MCP server
+./install.sh                 # or: command, MCP server, skill and slash command for Claude Code
 ```
 
-The command prints counts, never content:
+The program that runs it (your terminal, or the AI app) needs **Full Disk Access**: System
+Settings, Privacy & Security, Full Disk Access.
+
+## Command line
+
+```sh
+murmurs status                                  # counts, date range, hours
+murmurs list --since 2026-11-01 --limit 20      # newest first
+murmurs search "roof estimate"                  # every word, in one paragraph
+murmurs search '"exact phrase"' --since 2026-10-01
+murmurs show <id | id-prefix | exact title>     # transcript with [m:ss] marks
+murmurs show <id> --start 600 --end 900         # ten to fifteen minutes in
+murmurs export --out ~/voice-memos --dry-run    # one JSON per memo; prints counts only
+```
+
+Everything but `show` prints JSON. The first call reads the library (a few seconds for several
+hundred recordings); after that only new or changed recordings are read. The text cache lives
+in `~/Library/Caches/murmurs` (override with `--cache` or `MURMURS_CACHE`).
+
+## MCP server
+
+Local, stdio, read-only.
+
+```sh
+claude mcp add --scope user murmurs -- murmurs mcp
+```
 
 ```json
-{"dry_run": false, "recordings": 596, "in_range": 28, "no_audio_here": 2, "no_transcript": 1, "unchanged": 0, "written": 25}
+{ "mcpServers": { "murmurs": { "command": "murmurs", "args": ["mcp"] } } }
 ```
 
-The program that runs it (Terminal, or `/bin/sh` for a launchd job) needs **Full Disk Access**.
-
-## Output
-
-One file per memo at `<out>/<year>/<id>.json`, mode 0600:
-
-| Field | Meaning |
+| Tool | What it does |
 |---|---|
-| `id` | Apple's unique id for the recording; stable when the memo is renamed |
-| `title` | The title shown in Voice Memos |
-| `recorded_at` | Local time with offset at recording (offset derived from the file name) |
-| `recorded_at_utc` | The same instant in UTC |
-| `duration_s`, `folder`, `language`, `words` | As stored by Apple |
-| `speakers` | Always `not identified`: Apple's transcript has no speaker labels, so a recording of a conversation must not be read as one person talking |
-| `text` | Paragraphs, each starting with its `[m:ss]` time; a new paragraph after a pause of 1.5 s |
+| `library_status` | Counts, date range, total hours |
+| `list_memos` | Newest first; filter by date, title, folder |
+| `search_memos` | Paragraphs matching every word or a quoted phrase, with time into the recording |
+| `get_memo` | Metadata and transcript; a time span or paged for long recordings |
+| `get_audio_path` | Where the audio file is, for a player or a transcription tool |
 
-## As a library
+## Skill and slash command
+
+- `skills/apple-voice-memos/` is an [Agent Skill](https://agentskills.io) that teaches an
+  assistant to search before reading, cite memo and time, and not guess who is speaking.
+- `commands/voice-memos.md` is a Claude Code slash command: `/voice-memos what did I say about the roof`.
+
+`./install.sh` links both into your Claude Code config.
+
+## Library
 
 ```python
-from apple_voice_memos import read_recordings, extract, words_from_payload
-for rec in read_recordings():
-    parsed = extract(rec.path) if rec.path else None
-    words, language = words_from_payload(parsed) if parsed else ([], None)
+from murmurs import Store
+
+store = Store()
+store.stats()
+store.list(since="2026-11-01", limit=10)
+store.search("roof estimate")
+store.get("Roof plan", start_s=600, end_s=900)["text"]
 ```
+
+Lower level: `read_recordings()` returns every `Recording` (id, title, UTC time, local offset,
+duration, folder, audio path); `extract(path)` returns Apple's transcript JSON;
+`words_from_payload()` gives words with millisecond times; `paragraphs()` groups them.
+
+## Export format
+
+`murmurs export` writes `<out>/<year>/<id>.json`, mode 0600: `id`, `title`, `recorded_at`
+(local time with offset), `recorded_at_utc`, `duration_s`, `folder`, `language`, `words`,
+`speakers` (always `not identified`), `text`, `audio_path`. Re-runs write only what changed.
+
+## Things to know
+
+- **No speaker labels.** Apple's transcript does not say who is talking. A recording of a
+  conversation reads as one stream. Every output says `speakers: not identified`.
+- **Not every recording has a transcript.** Very short ones, older ones and any not yet
+  downloaded from iCloud are listed with `has_transcript: false` and skipped by search.
+- **Times.** `recorded_at` is the local time where the memo was recorded; the offset comes from
+  the file name Apple gave it.
+- **Apple can change the format.** If the database columns change, murmurs stops with
+  `AppleSchemaChanged` instead of reading the wrong data.
 
 ## How it works
 
 - `library.py` opens `CloudRecordings.db` read-only and reads a snapshot taken with SQLite's
-  Online Backup API, so the live database is never copied file by file or locked. It stops with
-  `AppleSchemaChanged` if Apple changes the columns it needs.
-- `tsrp.py` finds the transcript JSON: a `tsrp` box in `.m4a` files, a QuickTime metadata item
-  in `.qta` files. Apple writes the JSON keys in either order; both are handled.
+  Online Backup API, so the live database is never locked or copied file by file.
+- `tsrp.py` finds the transcript: a `tsrp` box in `.m4a` files (read by seeking, without loading
+  the audio), a QuickTime metadata item in `.qta` files. Apple writes the JSON keys in either
+  order; both are handled.
+- `store.py` keeps the text cache current and does list, read and search over it.
 
-## What it does not do
+## Credits
 
-- Recordings with no Apple transcript are counted and skipped (very short ones, older ones, and
-  any not yet downloaded from iCloud). It does not transcribe audio.
-- A memo deleted in Voice Memos is not removed from the output.
-- It never writes to the Voice Memos library.
-
-## Prior art
-
-| Source | What was taken |
-|---|---|
-| Voice Vault (`thoughtpunch/voicememos`, `voicevault/apple/`) | The reader was ported from here: box walk, snapshot read, time-zone offset from the file name |
-| [jessedc/apple-voice-memos](https://github.com/jessedc/apple-voice-memos) and [uasi/extract-apple-voice-memos-transcript](https://github.com/uasi/extract-apple-voice-memos-transcript) (0BSD) | Cross-check of the `tsrp` format and the database columns |
-| [Unlocking Apple Voice Memo Transcripts](https://thomascountz.com/2025/06/08/unlocking-apple-voice-memo-transcripts) | Format description |
-
-No existing tool above a few dozen stars reads these transcripts, and the Voice Vault reader and
-the 0BSD script each missed part of this library's recordings (key order, `.qta`), so the reader
-is its own small library here.
+The reader was ported from Voice Vault, the author's own voice memo app. The `tsrp` format was
+first described by Thomas Countz in
+[Unlocking Apple Voice Memo Transcripts](https://thomascountz.com/2025/06/08/unlocking-apple-voice-memo-transcripts)
+and implemented by [uasi/extract-apple-voice-memos-transcript](https://github.com/uasi/extract-apple-voice-memos-transcript)
+and [jessedc/apple-voice-memos](https://github.com/jessedc/apple-voice-memos) (both 0BSD), which
+were used to cross-check this implementation.
 
 ## Tests
 
 ```sh
 python3 -m unittest discover -s tests   # synthetic data only
 ```
+
+## License
+
+[MIT](LICENSE)
