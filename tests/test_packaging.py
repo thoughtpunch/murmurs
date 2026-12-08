@@ -61,6 +61,7 @@ class PackagingAndInvariantsTest(unittest.TestCase):
             "assets/header.png",
             ".github/dependabot.yml",
             ".github/workflows/ci.yml",
+            ".github/workflows/publish.yml",
         ):
             self.assertTrue((ROOT / rel).is_file(), f"Missing expected repo file: {rel}")
 

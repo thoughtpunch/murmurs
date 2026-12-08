@@ -1,14 +1,15 @@
 """Extract Apple's on-device transcript from a Voice Memos recording (.m4a or .qta).
 
-Ported from Voice Vault. Apple stores the transcript as JSON in a
-``tsrp`` box (.m4a) or a QuickTime metadata item keyed ``com.apple.VoiceMemos.tsrp`` (.qta)::
+Ported from Voice Vault. Apple stores the transcript as JSON in:
+- a ``tsrp`` box (.m4a), or
+- a QuickTime metadata item keyed ``com.apple.VoiceMemos.tsrp`` inside ``meta → keys + ilst → data`` (.qta)::
 
     {"attributedString": {"runs": [token, attrIndex, token, attrIndex, ...],
                           "attributeTable": [{"timeRange": [startSec, endSec]}, ...]},
      "locale": {"identifier": "en_US", ...}}
 
-We walk ISO-BMFF boxes to find ``tsrp`` and fall back to scanning bounded metadata windows for
-the JSON's opening bytes, which is what finds it in .qta files. Standard library only.
+We walk ISO-BMFF and QuickTime boxes by seeking (without reading audio streams) and fall back
+to scanning bounded metadata windows if no structured box matches. Standard library only.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 SENTINELS = (b'{"attributedString":', b'{"locale":')
+QTA_TSRP_KEY = b"com.apple.VoiceMemos.tsrp"
 CONTAINERS = {b"moov", b"udta", b"meta", b"trak", b"mdia", b"minf", b"stbl", b"ilst"}
 MAX_FALLBACK_BYTES = 16 * 1024 * 1024  # Bound fallback reads to avoid loading huge audio payloads into RAM
 MAX_JSON_BYTES = 4 * 1024 * 1024       # Bound brace matching to prevent quadratic scans on malformed files
@@ -27,6 +29,12 @@ class Word(NamedTuple):
     text: str
     start_ms: int
     end_ms: int
+
+
+class Cue(NamedTuple):
+    start_ms: int
+    end_ms: int
+    text: str
 
 
 def _iter_boxes(data: bytes, start: int, end: int, depth: int = 0):
@@ -115,8 +123,8 @@ def find_payload(data: bytes) -> bytes | None:
     return data if any(x in data for x in SENTINELS) else None
 
 
-def _walk_file(f, start: int, end: int, depth: int = 0):
-    """Box headers by seeking, never reading box bodies (ported from Voice Vault)."""
+def _walk_direct_children(f, start: int, end: int):
+    """Yield direct child boxes (typ, body_start, body_end) without recursing."""
     off = start
     while off + 8 <= end:
         f.seek(off)
@@ -136,14 +144,70 @@ def _walk_file(f, start: int, end: int, depth: int = 0):
         if size < header or off + size > end:
             return
         yield typ, off + header, off + size
+        off += size
+
+
+def _walk_file(f, start: int, end: int, depth: int = 0):
+    """Box headers by seeking, never reading box bodies (ported from Voice Vault)."""
+    for typ, body_start, body_end in _walk_direct_children(f, start, end):
+        yield typ, body_start, body_end
         if typ in CONTAINERS and depth < 8:
-            inner = off + header
+            inner = body_start
             if typ == b"meta":
                 f.seek(inner)
                 if f.read(8)[4:8] != b"hdlr":  # ISO 'meta' is a full box; QuickTime's is not
                     inner += 4
-            yield from _walk_file(f, inner, off + size, depth + 1)
-        off += size
+            yield from _walk_file(f, inner, body_end, depth + 1)
+
+
+def _find_qta_tsrp_key_index(keys_body: bytes) -> int | None:
+    """Return 1-based QuickTime metadata key index for ``com.apple.VoiceMemos.tsrp``, or None."""
+    if len(keys_body) < 8:
+        return None
+    count = struct.unpack(">I", keys_body[4:8])[0]
+    off = 8
+    for idx in range(1, count + 1):
+        if off + 8 > len(keys_body):
+            return None
+        key_size = struct.unpack(">I", keys_body[off:off + 4])[0]
+        if key_size < 8 or off + key_size > len(keys_body):
+            return None
+        key_name = keys_body[off + 8:off + key_size]
+        if key_name == QTA_TSRP_KEY:
+            return idx
+        off += key_size
+    return None
+
+
+def _extract_qta_meta(f, meta_start: int, meta_end: int) -> dict[str, Any] | None:
+    """Extract ``com.apple.VoiceMemos.tsrp`` JSON from a QuickTime ``meta`` box via seeking."""
+    inner = meta_start
+    f.seek(inner)
+    if f.read(8)[4:8] != b"hdlr":
+        inner += 4
+    keys_span: tuple[int, int] | None = None
+    ilst_span: tuple[int, int] | None = None
+    for typ, s, e in _walk_direct_children(f, inner, meta_end):
+        if typ == b"keys":
+            keys_span = (s, e)
+        elif typ == b"ilst":
+            ilst_span = (s, e)
+    if not keys_span or not ilst_span or keys_span[1] - keys_span[0] > MAX_JSON_BYTES:
+        return None
+    f.seek(keys_span[0])
+    target_idx = _find_qta_tsrp_key_index(f.read(keys_span[1] - keys_span[0]))
+    if target_idx is None:
+        return None
+    for item_typ, item_s, item_e in _walk_direct_children(f, ilst_span[0], ilst_span[1]):
+        if struct.unpack(">I", item_typ)[0] != target_idx:
+            continue
+        for child_typ, data_s, data_e in _walk_direct_children(f, item_s, item_e):
+            if child_typ == b"data" and data_e - data_s > 8 and (data_e - data_s - 8) <= MAX_JSON_BYTES:
+                f.seek(data_s + 8)  # skip 4-byte type indicator + 4-byte locale indicator
+                parsed = parse_payload(f.read(data_e - data_s - 8))
+                if parsed is not None:
+                    return parsed
+    return None
 
 
 def _read_bounded_windows(f, size: int, limit: int | None = None) -> list[bytes]:
@@ -161,8 +225,9 @@ def _read_bounded_windows(f, size: int, limit: int | None = None) -> list[bytes]
 
 
 def extract(path: Path) -> dict[str, Any] | None:
-    """The parsed transcript JSON of a recording, or None if it has none. Reads only the
-    ``tsrp`` box when the file has one; otherwise scans bounded metadata windows (needed for .qta)."""
+    """The parsed transcript JSON of a recording, or None if it has none. Seeks ``tsrp`` (.m4a)
+    and QuickTime ``meta → keys/ilst/data`` (.qta) boxes without loading audio streams; falls
+    back to scanning bounded metadata windows if needed."""
     path = Path(path)
     with open(path, "rb") as f:
         size = path.stat().st_size
@@ -170,6 +235,10 @@ def extract(path: Path) -> dict[str, Any] | None:
             if typ == b"tsrp" and e - s <= MAX_JSON_BYTES:
                 f.seek(s)
                 parsed = parse_payload(f.read(e - s))
+                if parsed is not None:
+                    return parsed
+            elif typ == b"meta":
+                parsed = _extract_qta_meta(f, s, e)
                 if parsed is not None:
                     return parsed
         for chunk in _read_bounded_windows(f, size):
@@ -235,23 +304,31 @@ def words_from_payload(parsed: dict[str, Any]) -> tuple[list[Word], str | None]:
     return words, language
 
 
-def paragraphs(words: list[Word], gap_ms: int = 1500, max_words: int = 120) -> list[tuple[int, str]]:
-    """Group words into (start_ms, text) paragraphs: a new one after a pause of gap_ms, or at a
-    sentence end once max_words is passed. Apple gives no speaker labels, so none are invented."""
-    out: list[tuple[int, str]] = []
+def cues(words: list[Word], gap_ms: int = 1500, max_words: int = 120) -> list[Cue]:
+    """Group words into timed ``Cue(start_ms, end_ms, text)`` segments: a new cue starts after
+    a pause of ``gap_ms`` or at a sentence end once ``max_words`` is reached."""
+    out: list[Cue] = []
     cur: list[str] = []
     start = 0
-    prev_end = None
+    prev_end: int | None = None
     for w in words:
         pause = prev_end is not None and w.start_ms - prev_end >= gap_ms
         long_enough = len(cur) >= max_words and cur[-1][-1:] in ".!?"
         if cur and (pause or long_enough):
-            out.append((start, " ".join(cur)))
+            end = max(start, prev_end if prev_end is not None else start)
+            out.append(Cue(start, end, " ".join(cur)))
             cur = []
         if not cur:
             start = w.start_ms
         cur.append(w.text)
         prev_end = w.end_ms
     if cur:
-        out.append((start, " ".join(cur)))
+        end = max(start, prev_end if prev_end is not None else start)
+        out.append(Cue(start, end, " ".join(cur)))
     return out
+
+
+def paragraphs(words: list[Word], gap_ms: int = 1500, max_words: int = 120) -> list[tuple[int, str]]:
+    """Group words into (start_ms, text) paragraphs: a new one after a pause of gap_ms, or at a
+    sentence end once max_words is passed. Apple gives no speaker labels, so none are invented."""
+    return [(c.start_ms, c.text) for c in cues(words, gap_ms=gap_ms, max_words=max_words)]

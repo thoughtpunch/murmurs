@@ -67,12 +67,38 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["speakers"], "not identified")
 
+        # Markdown, SRT, and WebVTT show formats (with and without time slicing)
+        code, out, _ = self._run([*self.base, "show", "Roof plan", "--format", "md"])
+        self.assertEqual(code, 0)
+        self.assertIn("# Roof plan", out)
+
+        code, out, _ = self._run([*self.base, "show", "Roof plan", "--format", "srt"])
+        self.assertEqual(code, 0)
+        self.assertIn("00:00:00,000 --> 00:00:00,900", out)
+
+        code, out, _ = self._run([*self.base, "show", "Roof plan", "--format", "vtt", "--start", "5"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("WEBVTT\n\n"))
+        self.assertIn("Call the roofer Monday.", out)
+        self.assertNotIn("The roof leaks.", out)
+
+        # Doctor healthy & unhealthy
+        code, out, _ = self._run([*self.base, "doctor"])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["ok"])
+
+        code, out, _ = self._run(["--library", str(Path(self.tmp.name) / "missing"), "--cache", str(self.cache), "doctor"])
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out)["ok"])
+
         exp_dir = Path(self.tmp.name) / "exported"
-        code, out, _ = self._run([*self.base, "export", "--out", str(exp_dir), "--since", "2026-12-06", "--dry-run"])
+        code, out, _ = self._run(
+            [*self.base, "export", "--out", str(exp_dir), "--format", "srt", "--since", "2026-12-06", "--dry-run"]
+        )
         self.assertEqual(code, 0)
         payload = json.loads(out)
         self.assertTrue(payload["dry_run"])
-        self.assertEqual(payload["written"], 1)
+        self.assertEqual((payload["format"], payload["written"]), ("srt", 1))
 
     def test_cli_errors(self):
         code, _, err = self._run([*self.base, "show", "nonexistent"])

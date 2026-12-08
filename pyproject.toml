@@ -1,6 +1,6 @@
 [project]
 name = "murmurs"
-version = "0.1.0"
+version = "0.2.0"
 description = "Read, search and export Apple Voice Memos and their built-in transcripts. Read-only library, CLI and MCP server."
 readme = "README.md"
 requires-python = ">=3.10"
