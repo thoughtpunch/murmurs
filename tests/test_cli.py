@@ -54,7 +54,6 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["memos_matched"], 1)
 
-        # Plain show with transcript and without transcript
         code, out, _ = self._run([*self.base, "show", "Roof plan", "--start", "5"])
         self.assertEqual(code, 0)
         self.assertIn("Roof plan", out)
@@ -64,12 +63,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("(no transcript)", out)
 
-        # JSON show
         code, out, _ = self._run([*self.base, "show", "Roof plan", "--json"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["speakers"], "not identified")
 
-        # Export dry-run and with --since
         exp_dir = Path(self.tmp.name) / "exported"
         code, out, _ = self._run([*self.base, "export", "--out", str(exp_dir), "--since", "2026-12-06", "--dry-run"])
         self.assertEqual(code, 0)
@@ -78,20 +75,31 @@ class CliTest(unittest.TestCase):
         self.assertEqual(payload["written"], 1)
 
     def test_cli_errors(self):
-        # MemoNotFound
         code, _, err = self._run([*self.base, "show", "nonexistent"])
         self.assertEqual(code, 1)
         self.assertIn("error:", err)
 
-        # Missing library
-        code, _, err = self._run(["--library", str(Path(self.tmp.name) / "missing"), "status"])
+        # Always pass explicit temporary --cache so tests never touch the user's real cache
+        code, _, err = self._run(
+            ["--library", str(Path(self.tmp.name) / "missing"), "--cache", str(self.cache), "status"]
+        )
         self.assertEqual(code, 1)
         self.assertIn("does not exist", err)
 
-        # Invalid --since date
+        # Invalid --since date on export, list, and search
         code, _, err = self._run([*self.base, "export", "--out", str(Path(self.tmp.name) / "x"), "--since", "bad-date"])
         self.assertEqual(code, 1)
         self.assertIn("error:", err)
+
+        code, _, err = self._run([*self.base, "list", "--since", "2026/12/01"])
+        self.assertEqual(code, 1)
+        self.assertIn("YYYY-MM-DD", err)
+
+        # Unwritable cache handled cleanly without traceback
+        with patch("murmurs.export._ensure_private_dir", side_effect=PermissionError("read-only fs")):
+            code, _, err = self._run([*self.base, "status"])
+        self.assertEqual(code, 1)
+        self.assertIn("read-only fs", err)
 
     def test_cli_mcp_success_and_missing_extra(self):
         fake_server = MagicMock()

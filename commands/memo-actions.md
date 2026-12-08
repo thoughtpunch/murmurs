@@ -8,7 +8,7 @@ Use the `apple-voice-memos` skill and the `murmurs` MCP tools (or `murmurs` CLI)
 $ARGUMENTS
 
 Steps:
-1. If empty or `latest`, call `list_memos(limit=10)` and pick the newest memo with `has_transcript: true`. Otherwise locate the memo with `get_memo` or `list_memos(title=...)`.
+1. If empty or `latest`, call `list_memos(limit=25)` (paging with `offset` if needed) and pick the newest memo with `has_transcript: true`. Otherwise locate the memo with `get_memo` or `list_memos(title=...)`.
 2. Scan the transcript carefully for concrete commitments, next steps, reminders, and follow-ups.
 3. Return a crisp checklist table:
 

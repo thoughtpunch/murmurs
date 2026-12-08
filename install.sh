@@ -8,7 +8,7 @@
 #   ./install.sh --claude         # Configure Claude Code only
 #   ./install.sh --codex          # Configure Codex only
 #   ./install.sh --agy            # Configure Antigravity (agy) only
-#   ./install.sh --no-mcp         # Install core CLI only (zero dependencies)
+#   ./install.sh --no-mcp         # Install core CLI only (zero dependencies; skips agent MCP setup)
 #   ./install.sh --help           # Show usage
 set -eu
 
@@ -26,12 +26,15 @@ Usage: ./install.sh [options]
 Installs murmurs (via uv) and configures the MCP server, Agent Skill, and slash
 commands for Claude Code, OpenAI Codex, and Google Antigravity (agy).
 
+Note: By default this installs an editable link tied to this clone directory
+(do not move or delete the clone after installing).
+
 Options:
   --claude    Configure Claude Code (~/.claude, `claude mcp add`)
   --codex     Configure OpenAI Codex (~/.codex, `codex mcp add`)
   --agy       Configure Google Antigravity (~/.gemini/config, `agy mcp add`)
   --all       Configure all three clients (where CLI is available)
-  --no-mcp    Install core murmurs CLI only (no MCP dependency or registration)
+  --no-mcp    Install core murmurs CLI only (zero dependencies; exits unless a client flag is given)
   -h, --help  Show this help message
 
 With no client flags, every installed client among claude, codex, and agy is configured.
@@ -61,25 +64,53 @@ if [ "$with_mcp" -eq 1 ]; then
 else
   echo "==> Installing murmurs (core, zero dependencies) via uv..."
   uv tool install --force --editable "$here"
+  if [ "$explicit" -eq 0 ]; then
+    echo ""
+    echo "Installed murmurs core CLI (zero dependencies)."
+    echo "Next step: grant Full Disk Access to your terminal, then try: murmurs status"
+    exit 0
+  fi
+fi
+
+# Resolve absolute binary path so GUI/IDE MCP hosts without ~/.local/bin on PATH still work.
+murmurs_bin="murmurs"
+if bin_dir=$(uv tool dir --bin 2>/dev/null) && [ -x "$bin_dir/murmurs" ]; then
+  murmurs_bin="$bin_dir/murmurs"
+elif found=$(command -v murmurs 2>/dev/null); then
+  murmurs_bin="$found"
 fi
 
 if [ "$explicit" -eq 0 ]; then
-  command -v claude >/dev/null 2>&1 && want_claude=1 || true
-  command -v codex  >/dev/null 2>&1 && want_codex=1  || true
-  command -v agy    >/dev/null 2>&1 && want_agy=1    || true
+  if command -v claude >/dev/null 2>&1; then want_claude=1; fi
+  if command -v codex >/dev/null 2>&1; then want_codex=1; fi
+  if command -v agy >/dev/null 2>&1; then want_agy=1; fi
 fi
+
+# Safely create or update a symlink without silently clobbering user-authored files or directories.
+safe_link() {
+  src="$1"
+  dst="$2"
+  if [ -L "$dst" ]; then
+    rm -f "$dst"
+  elif [ -e "$dst" ]; then
+    backup="${dst}.pre-murmurs.bak"
+    echo "  note: backing up existing $dst -> $backup"
+    mv "$dst" "$backup"
+  fi
+  ln -s "$src" "$dst"
+}
 
 link_commands() {
   target_dir="$1"
   mkdir -p "$target_dir"
   for cmd_file in "$here"/commands/*.md; do
-    ln -sf "$cmd_file" "$target_dir/$(basename "$cmd_file")"
+    safe_link "$cmd_file" "$target_dir/$(basename "$cmd_file")"
   done
 }
 
 # Universal Agent Skill discovery path (~/.agents/skills)
 mkdir -p "$HOME/.agents/skills"
-ln -sfn "$here/skills/apple-voice-memos" "$HOME/.agents/skills/apple-voice-memos"
+safe_link "$here/skills/apple-voice-memos" "$HOME/.agents/skills/apple-voice-memos"
 
 configured=""
 
@@ -87,11 +118,11 @@ if [ "$want_claude" -eq 1 ]; then
   echo "==> Configuring Claude Code..."
   cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
   mkdir -p "$cfg/skills"
-  ln -sfn "$here/skills/apple-voice-memos" "$cfg/skills/apple-voice-memos"
+  safe_link "$here/skills/apple-voice-memos" "$cfg/skills/apple-voice-memos"
   link_commands "$cfg/commands"
   if [ "$with_mcp" -eq 1 ] && command -v claude >/dev/null 2>&1; then
     claude mcp remove --scope user murmurs >/dev/null 2>&1 || true
-    claude mcp add --scope user murmurs -- murmurs mcp
+    claude mcp add --scope user murmurs -- "$murmurs_bin" mcp
   fi
   configured="$configured claude"
 fi
@@ -100,11 +131,11 @@ if [ "$want_codex" -eq 1 ]; then
   echo "==> Configuring OpenAI Codex..."
   codex_home="${CODEX_HOME:-$HOME/.codex}"
   mkdir -p "$codex_home/skills"
-  ln -sfn "$here/skills/apple-voice-memos" "$codex_home/skills/apple-voice-memos"
+  safe_link "$here/skills/apple-voice-memos" "$codex_home/skills/apple-voice-memos"
   link_commands "$codex_home/prompts"
   if [ "$with_mcp" -eq 1 ] && command -v codex >/dev/null 2>&1; then
     codex mcp remove murmurs >/dev/null 2>&1 || true
-    codex mcp add murmurs -- murmurs mcp
+    codex mcp add murmurs -- "$murmurs_bin" mcp
   fi
   configured="$configured codex"
 fi
@@ -113,16 +144,16 @@ if [ "$want_agy" -eq 1 ]; then
   echo "==> Configuring Google Antigravity (agy)..."
   agy_cfg="${AGY_CONFIG_DIR:-$HOME/.gemini/config}"
   mkdir -p "$agy_cfg/skills"
-  ln -sfn "$here/skills/apple-voice-memos" "$agy_cfg/skills/apple-voice-memos"
+  safe_link "$here/skills/apple-voice-memos" "$agy_cfg/skills/apple-voice-memos"
   if [ "$with_mcp" -eq 1 ] && command -v agy >/dev/null 2>&1; then
     agy mcp remove murmurs >/dev/null 2>&1 || true
-    agy mcp add murmurs -- murmurs mcp
+    agy mcp add murmurs -- "$murmurs_bin" mcp
   fi
   configured="$configured agy"
 fi
 
 echo ""
-echo "Installed murmurs successfully."
+echo "Installed murmurs successfully ($murmurs_bin)."
 if [ -n "$configured" ]; then
   echo "Configured agents:$configured"
 fi

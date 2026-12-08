@@ -29,7 +29,7 @@ murmurs status
 murmurs list --since 2026-11-01 --limit 20
 murmurs search "roof estimate" --since 2026-10-01
 murmurs search '"exact phrase"'
-murmurs show <id-or-title> --start 600 --end 900
+murmurs show <id-or-title> --start 600 --end 900 --json
 ```
 
 The host program (terminal or AI desktop app) needs macOS **Full Disk Access**. If `murmurs`

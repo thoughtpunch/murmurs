@@ -36,10 +36,10 @@ error: Permission denied reading .../CloudRecordings.db. Grant Full Disk Access 
 **Symptom:**
 
 ```text
-error: No module named 'mcp'. Install the MCP extra: uv tool install 'murmurs[mcp]' or pip install 'murmurs[mcp]'
+error: No module named 'mcp'. Install the MCP extra from a checkout: uv tool install '.[mcp]' or uv tool install --from 'git+https://github.com/thoughtpunch/murmurs' 'murmurs[mcp]'
 ```
 
-**Fix:** Reinstall with the `[mcp]` extra:
+**Fix:** Reinstall with the `[mcp]` extra from your clone (or git URL):
 
 ```sh
 uv tool install --force ".[mcp]"

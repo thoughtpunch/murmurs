@@ -44,14 +44,14 @@ Issues = "https://github.com/thoughtpunch/murmurs/issues"
 Changelog = "https://github.com/thoughtpunch/murmurs/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3"]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "mcp>=2.3"]
+mcp = ["mcp>=2.3,<3"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "mcp>=2.3,<3"]
 
 [project.scripts]
 murmurs = "murmurs.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

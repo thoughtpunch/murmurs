@@ -7,8 +7,8 @@ Ported from Voice Vault. Apple stores the transcript as JSON in a
                           "attributeTable": [{"timeRange": [startSec, endSec]}, ...]},
      "locale": {"identifier": "en_US", ...}}
 
-We walk ISO-BMFF boxes to find ``tsrp`` and fall back to scanning for the JSON's opening bytes,
-which is what finds it in .qta files. Standard library only.
+We walk ISO-BMFF boxes to find ``tsrp`` and fall back to scanning bounded metadata windows for
+the JSON's opening bytes, which is what finds it in .qta files. Standard library only.
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from typing import Any, NamedTuple
 
 SENTINELS = (b'{"attributedString":', b'{"locale":')
 CONTAINERS = {b"moov", b"udta", b"meta", b"trak", b"mdia", b"minf", b"stbl", b"ilst"}
+MAX_FALLBACK_BYTES = 16 * 1024 * 1024  # Bound fallback reads to avoid loading huge audio payloads into RAM
+MAX_JSON_BYTES = 4 * 1024 * 1024       # Bound brace matching to prevent quadratic scans on malformed files
 
 
 class Word(NamedTuple):
@@ -51,12 +53,13 @@ def _iter_boxes(data: bytes, start: int, end: int, depth: int = 0):
         off += size
 
 
-def _brace_match(data: bytes, i: int) -> bytes | None:
+def _brace_match(data: bytes, i: int, max_bytes: int = MAX_JSON_BYTES) -> bytes | None:
     """The complete JSON object starting at data[i] (which must be '{'), or None."""
     if i < 0:
         return None
+    limit = min(len(data), i + max_bytes)
     depth, in_str, esc = 0, False, False
-    for k in range(i, len(data)):
+    for k in range(i, limit):
         b = data[k]
         if in_str:
             if esc:
@@ -143,32 +146,55 @@ def _walk_file(f, start: int, end: int, depth: int = 0):
         off += size
 
 
+def _read_bounded_windows(f, size: int, limit: int | None = None) -> list[bytes]:
+    """Read whole file if <= limit, otherwise read leading and trailing metadata windows."""
+    cap = MAX_FALLBACK_BYTES if limit is None else limit
+    if size <= cap:
+        f.seek(0)
+        return [f.read(size)]
+    half = cap // 2
+    f.seek(0)
+    head = f.read(half)
+    f.seek(size - half)
+    tail = f.read(half)
+    return [head, tail]
+
+
 def extract(path: Path) -> dict[str, Any] | None:
     """The parsed transcript JSON of a recording, or None if it has none. Reads only the
-    ``tsrp`` box when the file has one; otherwise scans the file (needed for .qta)."""
+    ``tsrp`` box when the file has one; otherwise scans bounded metadata windows (needed for .qta)."""
     path = Path(path)
     with open(path, "rb") as f:
-        for typ, s, e in _walk_file(f, 0, path.stat().st_size):
-            if typ == b"tsrp":
+        size = path.stat().st_size
+        for typ, s, e in _walk_file(f, 0, size):
+            if typ == b"tsrp" and e - s <= MAX_JSON_BYTES:
                 f.seek(s)
                 parsed = parse_payload(f.read(e - s))
                 if parsed is not None:
                     return parsed
-    data = path.read_bytes()
-    return parse_payload(data) if any(x in data for x in SENTINELS) else None
+        for chunk in _read_bounded_windows(f, size):
+            if any(x in chunk for x in SENTINELS):
+                parsed = parse_payload(chunk)
+                if parsed is not None:
+                    return parsed
+    return None
 
 
 def _ms(tr: Any, prev: int) -> tuple[int, int]:
     if isinstance(tr, list) and len(tr) == 2:
-        s, e = round(float(tr[0]) * 1000), round(float(tr[1]) * 1000)
+        try:
+            s, e = round(float(tr[0]) * 1000), round(float(tr[1]) * 1000)
+        except (TypeError, ValueError):
+            return prev, prev
         return s, max(s, e)
     return prev, prev
 
 
 def words_from_payload(parsed: dict[str, Any]) -> tuple[list[Word], str | None]:
     """(words with times, language tag such as "en-US" or None)."""
-    attr = parsed.get("attributedString") or {}
-    locale = (parsed.get("locale") or {}).get("identifier")
+    attr = parsed.get("attributedString")
+    locale_obj = parsed.get("locale")
+    locale = locale_obj.get("identifier") if isinstance(locale_obj, dict) else None
     language = locale.replace("_", "-") if isinstance(locale, str) else None
     words: list[Word] = []
     if isinstance(attr, list):
@@ -190,13 +216,20 @@ def words_from_payload(parsed: dict[str, Any]) -> tuple[list[Word], str | None]:
                 words.append(Word(p, t, t + dur))
                 t += dur
         return words, language
-    runs = attr.get("runs") or []
-    table = attr.get("attributeTable") or []
+    if not isinstance(attr, dict):
+        return words, language
+    runs = attr.get("runs")
+    table = attr.get("attributeTable")
+    if not isinstance(runs, list):
+        return words, language
+    if not isinstance(table, list):
+        table = []
     for i in range(0, len(runs) - 1, 2):
         tok, idx = runs[i], runs[i + 1]
         if not isinstance(tok, str) or not tok.strip():
             continue
-        tr = (table[idx] or {}).get("timeRange") if isinstance(idx, int) and 0 <= idx < len(table) else None
+        entry = table[idx] if isinstance(idx, int) and 0 <= idx < len(table) else None
+        tr = entry.get("timeRange") if isinstance(entry, dict) else None
         start, end = _ms(tr, words[-1].end_ms if words else 0)
         words.append(Word(tok.strip(), start, end))
     return words, language

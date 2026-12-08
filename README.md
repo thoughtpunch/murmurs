@@ -21,9 +21,9 @@
 ## Why murmurs?
 
 - **Zero transcription.** Apple transcribes Voice Memos on-device and embeds the timestamped text inside each audio file. `murmurs` extracts it directly—nothing is uploaded and no AI model runs.
-- **Strictly read-only.** Apple's `CloudRecordings.db` is opened `mode=ro` and snapshotted via SQLite's Online Backup API. Your Voice Memos library is never locked or modified.
+- **Strictly read-only.** Apple's `CloudRecordings.db` is opened `mode=ro` and snapshotted via SQLite's Online Backup API into a temporary copy that is deleted immediately. Your Voice Memos library is never modified.
 - **Zero core dependencies.** Pure Python 3.10+ standard library for the library and CLI. The MCP server is an optional extra (`murmurs[mcp]`).
-- **Handles both `.m4a` and `.qta`.** Seeks ISO-BMFF `tsrp` boxes in `.m4a` files without loading audio into memory, and parses QuickTime metadata items in newer `.qta` recordings.
+- **Handles both `.m4a` and `.qta`.** Seeks ISO-BMFF `tsrp` boxes in `.m4a` files without reading audio streams, and scans bounded metadata windows in newer `.qta` recordings.
 - **First-class AI assistant integration.** Ships with a read-only stdio MCP server (annotated tools, resource, and prompts), an [Agent Skill](https://agentskills.io), and ready-to-use slash commands for **Claude Code**, **OpenAI Codex**, and **Google Antigravity (`agy`)**.
 
 ---
@@ -49,7 +49,7 @@ uv tool install ".[mcp]"       # CLI + MCP server
 ./install.sh --all             # Configure all three
 ```
 
-> **macOS Permission Required:** Grant **Full Disk Access** to the terminal or AI app running `murmurs` in **System Settings → Privacy & Security → Full Disk Access**, then restart the app and run `murmurs status`. See [Troubleshooting](docs/troubleshooting.md) for app-specific instructions.
+> **macOS Permission Required:** Grant **Full Disk Access** to the terminal or AI app running `murmurs` in **System Settings → Privacy & Security → Full Disk Access**, then restart the app and run `murmurs status`. Note that `./install.sh` uses an editable install tied to this clone directory (keep the clone in place). See [Troubleshooting](docs/troubleshooting.md) for app-specific instructions.
 
 ---
 
@@ -145,7 +145,7 @@ murmurs export --out ~/voice-memos --dry-run    # incremental JSON export (print
 murmurs mcp                                     # start stdio MCP server
 ```
 
-Every command except plain `show` emits JSON. The first run builds an incremental local text cache in `~/Library/Caches/murmurs` (override with `--cache` or `MURMURS_CACHE`); subsequent calls only parse new or changed recordings.
+Every command except plain `show` emits JSON. The first `status`, `list`, `search`, or `show` call builds an incremental local plaintext transcript cache in `~/Library/Caches/murmurs` (mode `0700` dir / `0600` files; override with `--cache` or `MURMURS_CACHE`). Live cache refreshes automatically prune memos that were deleted, offloaded, or lost their transcript; you can wipe the cache anytime with `rm -rf ~/Library/Caches/murmurs`.
 
 See [docs/cli.md](docs/cli.md) for every flag, environment variable, and JSON schema.
 
@@ -200,11 +200,12 @@ See [docs/library.md](docs/library.md) for the complete API reference.
 
 ## Important Guarantees & Caveats
 
-- **No speaker labels.** Apple's built-in transcripts do not identify speakers. Every search and memo response explicitly includes `"speakers": "not identified"`.
+- **No speaker labels.** Apple's built-in transcripts do not identify speakers. Every `search` and `get`/`show --json` response explicitly includes `"speakers": "not identified"`.
 - **Not every recording has a transcript.** Very short memos, older recordings, or iCloud-offloaded recordings (`audio_on_this_mac: false`) appear with `has_transcript: false` and are skipped by search.
 - **Local recording time.** `recorded_at` preserves the local wall-clock timezone where the memo was recorded, inferred from Apple's timestamped filename and rounded to 15-minute offset increments.
 - **Safe failure on Apple schema changes.** If macOS changes required Core Data columns in `CloudRecordings.db`, `murmurs` stops cleanly with `AppleSchemaChanged` instead of returning corrupt data.
-- **Private cache permissions.** Exported JSON files are created with mode `0600` inside `0700` directories. See [SECURITY.md](SECURITY.md) for the full threat model.
+- **Local-only processing & MCP host boundary.** `murmurs` itself makes zero network requests. When connected to an AI assistant via MCP, requested excerpts are handed to your MCP host (Claude, Codex, Antigravity, etc.), whose configured model provider governs how prompts are processed.
+- **Private cache permissions.** Exported and cached JSON files are written atomically via unique temp files with mode `0600` inside `0700` directories. See [SECURITY.md](SECURITY.md) for the full threat model.
 
 ---
 

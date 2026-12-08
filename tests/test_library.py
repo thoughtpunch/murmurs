@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from helpers import create_synthetic_library
+from helpers import create_synthetic_library, m4a
 
 from murmurs.library import (
     AppleLibraryUnreadable,
@@ -42,7 +42,7 @@ class LibraryTest(unittest.TestCase):
         # Offset exceeding +/- 14 hours
         self.assertIsNone(utc_offset_minutes(utc, "20261208 221540-FAR.m4a"))
 
-    def test_snapshot_missing_and_permission_denied(self):
+    def test_snapshot_missing_permission_and_os_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             lib = Path(tmp) / "empty"
             lib.mkdir()
@@ -56,6 +56,34 @@ class LibraryTest(unittest.TestCase):
                 with self.assertRaises(AppleLibraryUnreadable) as ctx2:
                     snapshot(lib, Path(tmp))
                 self.assertIn("Full Disk Access", str(ctx2.exception))
+
+            with patch("builtins.open", side_effect=OSError("io error")):
+                with self.assertRaises(AppleLibraryUnreadable) as ctx3:
+                    snapshot(lib, Path(tmp))
+                self.assertIn("Could not read", str(ctx3.exception))
+
+    def test_snapshot_uri_special_chars_and_corrupt_db(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            special = Path(tmp) / "Backup #2 ?100%"
+            lib = create_synthetic_library(special)
+            recs = read_recordings(lib)
+            self.assertEqual(len(recs), 3)
+
+            # Corrupt (non-SQLite) database raises AppleLibraryUnreadable
+            bad_lib = Path(tmp) / "corrupt"
+            bad_lib.mkdir()
+            (bad_lib / "CloudRecordings.db").write_bytes(b"not a sqlite database at all")
+            with self.assertRaises(AppleLibraryUnreadable):
+                snapshot(bad_lib, Path(tmp))
+            with self.assertRaises(AppleLibraryUnreadable):
+                rows_from_db(bad_lib / "CloudRecordings.db", bad_lib)
+
+            # sqlite3.connect DatabaseError during rows_from_db open
+            with (
+                patch("murmurs.library.sqlite3.connect", side_effect=sqlite3.DatabaseError("cannot open")),
+                self.assertRaises(AppleLibraryUnreadable),
+            ):
+                rows_from_db(lib / "CloudRecordings.db", lib)
 
     def test_snapshot_retries_and_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,19 +124,32 @@ class LibraryTest(unittest.TestCase):
             self.assertIn("ZCLOUDRECORDING", str(ctx.exception))
             self.assertIn("ZFOLDER", str(ctx.exception))
 
-    def test_rows_from_db_fallbacks_and_skips(self):
+    def test_rows_from_db_fallbacks_skips_and_containment(self):
         with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside.m4a"
+            outside.write_bytes(m4a([("Secret", 0.0)]))
             rows = [
                 (1, None, 10.0, "No date", None, None, "ID-SKIP-1", None),
                 (2, 818288140.0, 10.0, "No id", None, None, None, None),
-                (3, 818288140.0, None, None, "Custom label", None, "ID-CUSTOM", None),
-                (4, 818288150.0, 12.5, None, None, "missing.m4a", "ID-UNTITLED", None),
+                (3, 818288140.0, 10.0, "Bad id", None, None, "../escape", None),
+                (4, 818288140.0, None, None, "Custom label", None, "ID-CUSTOM", None),
+                (5, 818288150.0, 12.5, None, None, "missing.m4a", "ID-UNTITLED", None),
+                (6, 818288160.0, 12.5, "Traversal", None, "../outside.m4a", "ID-TRAV", None),
+                (7, 818288170.0, 12.5, "Absolute", None, str(outside), "ID-ABS", None),
+                (8, 818288180.0, 12.5, "Symlink", None, "link.m4a", "ID-LINK", None),
+                (9, 818288190.0, 12.5, "DirPath", None, "subdir", "ID-DIR", None),
             ]
             lib = create_synthetic_library(Path(tmp), rows=rows, folders=[])
+            (lib / "link.m4a").symlink_to(outside)
+            (lib / "subdir").mkdir()
+
             recs = read_recordings(lib)
-            self.assertEqual(len(recs), 2)
-            self.assertEqual((recs[0].id, recs[0].title, recs[0].duration_s, recs[0].path), ("id-custom", "Custom label", None, None))
-            self.assertEqual((recs[1].id, recs[1].title, recs[1].duration_s, recs[1].path), ("id-untitled", "Untitled", 12.5, None))
+            by_id = {r.id: r for r in recs}
+            self.assertNotIn("../escape", by_id)
+            self.assertEqual((by_id["id-custom"].title, by_id["id-custom"].duration_s, by_id["id-custom"].path), ("Custom label", None, None))
+            self.assertEqual((by_id["id-untitled"].title, by_id["id-untitled"].duration_s, by_id["id-untitled"].path), ("Untitled", 12.5, None))
+            for blocked in ("id-trav", "id-abs", "id-link", "id-dir"):
+                self.assertIsNone(by_id[blocked].path, f"{blocked} should not resolve outside library or to dir")
 
 
 if __name__ == "__main__":

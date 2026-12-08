@@ -68,11 +68,15 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return 0
-    except (AppleLibraryUnreadable, AppleSchemaChanged, MemoNotFound, ValueError) as e:
+    except (AppleLibraryUnreadable, AppleSchemaChanged, MemoNotFound, ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except ImportError as e:
-        print(f"error: {e}. Install the MCP extra: uv tool install 'murmurs[mcp]' or pip install 'murmurs[mcp]'", file=sys.stderr)
+        print(
+            f"error: {e}. Install the MCP extra from a checkout: uv tool install '.[mcp]' "
+            "or uv tool install --from 'git+https://github.com/thoughtpunch/murmurs' 'murmurs[mcp]'",
+            file=sys.stderr,
+        )
         return 1
 
 

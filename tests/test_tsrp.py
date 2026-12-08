@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,42 +39,35 @@ class TsrpTest(unittest.TestCase):
 
     def test_iter_boxes_edge_cases(self):
         raw = json.dumps(PAYLOAD).encode()
-        # 64-bit extended box (size == 1), ISO meta full-box (+4), and size == 0 to EOF
         iso_meta = box(b"meta", b"\x00\x00\x00\x00" + box_eof(b"tsrp", raw))
         data = box64(b"moov", iso_meta)
         self.assertEqual(tsrp.parse_payload(tsrp.find_payload(data)), PAYLOAD)
 
-        # Truncated 64-bit header (size == 1 with fewer than 16 bytes)
         self.assertEqual(list(tsrp._iter_boxes(struct.pack(">I", 1) + b"moov", 0, 8)), [])
-        # Invalid box size (< header) and size past end
         self.assertEqual(list(tsrp._iter_boxes(struct.pack(">I", 4) + b"moov", 0, 8)), [])
         self.assertEqual(list(tsrp._iter_boxes(struct.pack(">I", 99) + b"moov", 0, 8)), [])
-        # Depth limit stops recursing past depth == 8
         nested = box(b"tsrp", raw)
         for _ in range(10):
             nested = box(b"moov", nested)
         types = [t for t, _, _ in tsrp._iter_boxes(nested, 0, len(nested))]
         self.assertNotIn(b"tsrp", types)
 
-    def test_walk_file_edge_cases(self):
+    def test_walk_file_and_bounded_fallback_edge_cases(self):
         raw = json.dumps(PAYLOAD).encode()
         with tempfile.TemporaryDirectory() as tmp:
-            # 64-bit box + ISO meta (non-hdlr) + size==0 EOF box
             p1 = Path(tmp) / "iso_meta.m4a"
             p1.write_bytes(box64(b"moov", box(b"meta", b"\x00\x00\x00\x00" + box_eof(b"tsrp", raw))))
             self.assertEqual(tsrp.extract(p1), PAYLOAD)
 
-            # QuickTime meta (no version/flags: child starts directly with hdlr)
             p2 = Path(tmp) / "qt_meta.m4a"
             p2.write_bytes(box(b"moov", box(b"meta", box(b"hdlr", b"mdta") + box(b"tsrp", raw))))
             self.assertEqual(tsrp.extract(p2), PAYLOAD)
 
-            # Truncated/malformed headers in _walk_file
             for idx, content in enumerate(
                 [
-                    struct.pack(">I", 1) + b"moov",  # size == 1, < 16 bytes
-                    struct.pack(">I", 4) + b"moov",  # size < header
-                    struct.pack(">I", 99) + b"moov",  # size > end
+                    struct.pack(">I", 1) + b"moov",
+                    struct.pack(">I", 4) + b"moov",
+                    struct.pack(">I", 99) + b"moov",
                 ]
             ):
                 pf = Path(tmp) / f"bad_{idx}.m4a"
@@ -81,13 +75,11 @@ class TsrpTest(unittest.TestCase):
                 with open(pf, "rb") as f:
                     self.assertEqual(list(tsrp._walk_file(f, 0, len(content))), [])
 
-            # _walk_file when end exceeds actual file length (len(head) < 8)
             p_short = Path(tmp) / "short.m4a"
             p_short.write_bytes(b"1234")
             with open(p_short, "rb") as f:
                 self.assertEqual(list(tsrp._walk_file(f, 0, 20)), [])
 
-            # Depth limit in _walk_file
             nested = box(b"tsrp", raw)
             for _ in range(10):
                 nested = box(b"moov", nested)
@@ -97,10 +89,22 @@ class TsrpTest(unittest.TestCase):
                 types = [t for t, _, _ in tsrp._walk_file(f, 0, len(nested))]
             self.assertNotIn(b"tsrp", types)
 
-            # Invalid tsrp box followed by valid sentinel later in file falls back cleanly
+            # Invalid tsrp box followed by valid sentinel falls back cleanly
             p_fallback = Path(tmp) / "fallback.m4a"
             p_fallback.write_bytes(box(b"tsrp", b"not-json") + b"\x00" + raw)
             self.assertEqual(tsrp.extract(p_fallback), PAYLOAD)
+
+            # Oversized tsrp box skipped by size cap, no sentinel -> None
+            p_big_tsrp = Path(tmp) / "big_tsrp.m4a"
+            p_big_tsrp.write_bytes(box(b"tsrp", b"x" * 64))
+            with patch.object(tsrp, "MAX_JSON_BYTES", 16):
+                self.assertIsNone(tsrp.extract(p_big_tsrp))
+
+            # Bounded window scan reads head + tail for files exceeding MAX_FALLBACK_BYTES
+            p_tail = Path(tmp) / "tail.qta"
+            p_tail.write_bytes(b"\x00" * 512 + raw)
+            with patch.object(tsrp, "MAX_FALLBACK_BYTES", 600):
+                self.assertEqual(tsrp.extract(p_tail), PAYLOAD)
 
             # Valid .qta file extracted via sentinel fallback
             p_qta = Path(tmp) / "voice.qta"
@@ -108,6 +112,11 @@ class TsrpTest(unittest.TestCase):
             parsed_qta = tsrp.extract(p_qta)
             self.assertIsNotNone(parsed_qta)
             self.assertEqual([w.text for w in tsrp.words_from_payload(parsed_qta)[0]], ["Alpha", "Beta"])
+
+            # Sentinel present but invalid JSON returns None
+            p_bad_sent = Path(tmp) / "bad_sent.qta"
+            p_bad_sent.write_bytes(b'{"locale":{"identifier":"en_US"}}')
+            self.assertIsNone(tsrp.extract(p_bad_sent))
 
             # Audio file with no transcript at all
             p_none = Path(tmp) / "empty.m4a"
@@ -117,20 +126,18 @@ class TsrpTest(unittest.TestCase):
     def test_brace_match_and_parse_payload_edge_cases(self):
         self.assertIsNone(tsrp._brace_match(b"{}", -1))
         self.assertIsNone(tsrp._brace_match(b'{"unclosed": 1', 0))
+        self.assertIsNone(tsrp._brace_match(b'{"a": "long_value"}', 0, max_bytes=5))
         self.assertEqual(tsrp._brace_match(b'{"s": "a \\" } b"}rest', 0), b'{"s": "a \\" } b"}')
 
-        # None / empty / invalid UTF-8 / invalid JSON / non-dict JSON
         self.assertIsNone(tsrp._json_with_transcript(None))
         self.assertIsNone(tsrp._json_with_transcript(b""))
         self.assertIsNone(tsrp._json_with_transcript(b"\xff\xfe"))
         self.assertIsNone(tsrp._json_with_transcript(b"[1, 2, 3]"))
 
-        # First sentinel invalid, second sentinel valid
         raw = json.dumps(PAYLOAD).encode()
         noisy = b'junk{"locale":{"id":"x"}}{"attributedString": broken}pad' + raw + b"tail"
         self.assertEqual(tsrp.parse_payload(noisy), PAYLOAD)
 
-        # Sentinel present but never valid transcript JSON
         self.assertIsNone(tsrp.parse_payload(b'{"locale": {"identifier": "en_US"}}'))
         self.assertIsNone(tsrp.parse_payload(b'{"attributedString": bad'))
 
@@ -159,13 +166,36 @@ class TsrpTest(unittest.TestCase):
         self.assertEqual(words[2].start_ms, words[1].end_ms)
         self.assertIsNone(lang)
 
+    def test_malformed_shapes_never_crash(self):
+        # String locale, string attributedString
+        self.assertEqual(tsrp.words_from_payload({"locale": "en_US", "attributedString": "raw"}), ([], None))
+        # Non-list runs
+        self.assertEqual(tsrp.words_from_payload({"attributedString": {"runs": "bad"}}), ([], None))
+        # Non-list attributeTable, non-dict table entry, non-numeric timeRange
+        words, lang = tsrp.words_from_payload(
+            {
+                "locale": {"identifier": "en_GB"},
+                "attributedString": {"runs": ["Hi", 0], "attributeTable": "bad"},
+            }
+        )
+        self.assertEqual((len(words), lang), (1, "en-GB"))
+        words2, _ = tsrp.words_from_payload(
+            {
+                "attributedString": {
+                    "runs": ["A", 0, "B", 1],
+                    "attributeTable": [["not-a-dict"], {"timeRange": ["bad", "vals"]}],
+                }
+            }
+        )
+        self.assertEqual([(w.text, w.start_ms, w.end_ms) for w in words2], [("A", 0, 0), ("B", 0, 0)])
+
     def test_runs_shape_edge_cases(self):
         parsed = {
             "attributedString": {
                 "runs": ["  ", 0, 123, 0, "ok", 99, "clamped", 0, "bad_idx", "nope"],
-                "attributeTable": [{"timeRange": [2.0, 1.0]}],  # end < start clamped to start
+                "attributeTable": [{"timeRange": [2.0, 1.0]}],
             },
-            "locale": {"identifier": 42},  # non-str locale -> None
+            "locale": {"identifier": 42},
         }
         words, lang = tsrp.words_from_payload(parsed)
         self.assertIsNone(lang)
@@ -178,7 +208,6 @@ class TsrpTest(unittest.TestCase):
         words, _ = tsrp.words_from_payload(PAYLOAD)
         self.assertEqual(tsrp.paragraphs(words), [(0, "Hello there."), (5000, "Later")])
         self.assertEqual(tsrp.paragraphs([]), [])
-        # Break on sentence end once max_words is reached
         seq = [
             tsrp.Word("One", 0, 100),
             tsrp.Word("two.", 100, 200),

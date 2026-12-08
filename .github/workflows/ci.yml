@@ -19,7 +19,7 @@ jobs:
     name: Lint & Shell Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: false
@@ -29,6 +29,28 @@ jobs:
         run: sh -n install.sh
       - name: Lint install.sh with shellcheck
         run: shellcheck install.sh
+      - name: Smoke test install.sh (--help, --no-mcp, and safe symlink backup)
+        run: |
+          sh install.sh --help >/dev/null
+          tmp=$(mktemp -d)
+          mkdir -p "$tmp/bin" "$tmp/claude/commands" "$tmp/codex/prompts" "$tmp/agy"
+          printf '#!/bin/sh\necho "uv $*" >> "%s/log"\n' "$tmp" > "$tmp/bin/uv"
+          printf '#!/bin/sh\necho "claude $*" >> "%s/log"\n' "$tmp" > "$tmp/bin/claude"
+          printf '#!/bin/sh\necho "codex $*" >> "%s/log"\n' "$tmp" > "$tmp/bin/codex"
+          printf '#!/bin/sh\necho "agy $*" >> "%s/log"\n' "$tmp" > "$tmp/bin/agy"
+          chmod +x "$tmp/bin/"*
+          echo "user custom" > "$tmp/claude/commands/voice-memos.md"
+          # --no-mcp without client flags must not touch agent dirs
+          PATH="$tmp/bin:$PATH" HOME="$tmp" CLAUDE_CONFIG_DIR="$tmp/claude" CODEX_HOME="$tmp/codex" AGY_CONFIG_DIR="$tmp/agy" sh install.sh --no-mcp
+          test ! -L "$tmp/claude/commands/voice-memos.md"
+          test "$(cat "$tmp/claude/commands/voice-memos.md")" = "user custom"
+          # Full install backs up pre-existing user file and creates symlinks
+          PATH="$tmp/bin:$PATH" HOME="$tmp" CLAUDE_CONFIG_DIR="$tmp/claude" CODEX_HOME="$tmp/codex" AGY_CONFIG_DIR="$tmp/agy" sh install.sh --all
+          test -L "$tmp/claude/commands/voice-memos.md"
+          test -f "$tmp/claude/commands/voice-memos.md.pre-murmurs.bak"
+          test -L "$tmp/codex/prompts/voice-memos.md"
+          test -L "$tmp/agy/skills/apple-voice-memos"
+          rm -rf "$tmp"
 
   test-core-stdlib:
     name: Zero-Dep Core (Python ${{ matrix.python-version }})
@@ -38,7 +60,7 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -55,7 +77,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.10", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -71,7 +93,7 @@ jobs:
     name: Build & Install Smoke Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"

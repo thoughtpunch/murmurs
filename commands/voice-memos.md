@@ -9,7 +9,7 @@ $ARGUMENTS
 
 Behavior:
 - **No arguments**: Call `list_memos(limit=10)` and present the ten most recent memos in a concise table (title, local date, duration, transcript availability), then ask which one to open.
-- **`latest`**: Call `list_memos(limit=10)` to find the newest memo with `has_transcript: true`, read it with `get_memo`, and return a structured summary (gist, decisions, action items, unclear details).
+- **`latest`**: Call `list_memos(limit=25)` (paging with `offset` if needed) to find the newest memo with `has_transcript: true`, read it with `get_memo`, and return a structured summary (gist, decisions, action items, unclear details).
 - **Any other request**: Start with `search_memos` (search before reading full memos). Show the best matching excerpts with memo title, local date, and `[m:ss]` timestamp, then read a narrow `start_s`/`end_s` window with `get_memo` only when additional context is needed.
 
 Strict rules:

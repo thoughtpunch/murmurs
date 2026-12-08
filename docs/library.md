@@ -29,7 +29,7 @@ from murmurs import (
 
 ```python
 from pathlib import Path
-from murmurs import Store
+from murmurs import DEFAULT_LIBRARY, Store
 
 store = Store(
     library=DEFAULT_LIBRARY,  # optional custom Recordings directory

@@ -18,9 +18,19 @@ from pathlib import Path
 CORE_DATA_EPOCH = datetime(2001, 1, 1, tzinfo=timezone.utc)
 DB_NAME = "CloudRecordings.db"
 DEFAULT_LIBRARY = Path.home() / "Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings"
-REQUIRED = {"ZCLOUDRECORDING": {"Z_PK", "ZDATE", "ZDURATION", "ZENCRYPTEDTITLE", "ZCUSTOMLABEL", "ZPATH",
-                                "ZUNIQUEID", "ZFOLDER"},
-            "ZFOLDER": {"Z_PK", "ZENCRYPTEDNAME"}}
+REQUIRED = {
+    "ZCLOUDRECORDING": {
+        "Z_PK",
+        "ZDATE",
+        "ZDURATION",
+        "ZENCRYPTEDTITLE",
+        "ZCUSTOMLABEL",
+        "ZPATH",
+        "ZUNIQUEID",
+        "ZFOLDER",
+    },
+    "ZFOLDER": {"Z_PK", "ZENCRYPTEDNAME"},
+}
 
 
 class AppleSchemaChanged(RuntimeError):
@@ -33,13 +43,13 @@ class AppleLibraryUnreadable(RuntimeError):
 
 @dataclass
 class Recording:
-    id: str                    # Apple's unique id, lower case; stable across renames
+    id: str                         # Apple's unique id, lower case; stable across renames
     title: str
-    recorded_at: datetime      # UTC
+    recorded_at: datetime           # UTC
     utc_offset_minutes: int | None  # local offset at recording time, from the file name
     duration_s: float | None
     folder: str | None
-    path: Path | None          # audio file, if it is on this Mac
+    path: Path | None               # audio file, if it is on this Mac
 
     @property
     def local_iso(self) -> str:
@@ -49,6 +59,29 @@ class Recording:
 
 
 _LOCAL_NAME = re.compile(r"^(\d{4})(\d{2})(\d{2}) (\d{2})(\d{2})(\d{2})")
+
+
+def _sqlite_ro_uri(path: Path) -> str:
+    """Build a properly percent-encoded SQLite read-only file URI (handles #, ?, %, spaces)."""
+    return f"{path.resolve().as_uri()}?mode=ro"
+
+
+def _is_safe_id(value: str) -> bool:
+    """True when value is a safe single filename component (no slashes, NUL, or dot traversal)."""
+    return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value and "\x00" not in value
+
+
+def _resolve_audio_path(library_root: Path, rel: str | None) -> Path | None:
+    """Resolve a database ZPATH strictly inside library_root as an existing regular file."""
+    if not rel or Path(rel).is_absolute():
+        return None
+    try:
+        candidate = (library_root / rel).resolve(strict=True)
+    except OSError:
+        return None
+    if not candidate.is_relative_to(library_root) or not candidate.is_file():
+        return None
+    return candidate
 
 
 def utc_offset_minutes(recorded_utc: datetime, path: str | None) -> int | None:
@@ -66,20 +99,24 @@ def utc_offset_minutes(recorded_utc: datetime, path: str | None) -> int | None:
 
 
 def snapshot(library: Path, dest_dir: Path, retries: int = 5) -> Path:
-    src = library / DB_NAME
-    if not src.exists():
-        raise AppleLibraryUnreadable(f"{src} does not exist")
+    src = Path(library) / DB_NAME
     try:
         with open(src, "rb") as f:
             f.read(16)
+    except FileNotFoundError as e:
+        raise AppleLibraryUnreadable(f"{src} does not exist") from e
     except PermissionError as e:
         raise AppleLibraryUnreadable(
-            f"Permission denied reading {src}. Grant Full Disk Access to the program running this.") from e
+            f"Permission denied reading {src}. Grant Full Disk Access to the program running this."
+        ) from e
+    except OSError as e:
+        raise AppleLibraryUnreadable(f"Could not read {src}: {e}") from e
     dest = dest_dir / "snapshot.db"
+    uri = _sqlite_ro_uri(src)
     last: Exception | None = None
     for attempt in range(retries):
         try:
-            source = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=5)
+            source = sqlite3.connect(uri, uri=True, timeout=5)
             try:
                 target = sqlite3.connect(dest)
                 try:
@@ -92,11 +129,17 @@ def snapshot(library: Path, dest_dir: Path, retries: int = 5) -> Path:
         except sqlite3.OperationalError as e:
             last = e
             time.sleep(0.5 * (attempt + 1))
+        except sqlite3.DatabaseError as e:
+            raise AppleLibraryUnreadable(f"Could not snapshot {src}: {e}") from e
     raise AppleLibraryUnreadable(f"Could not snapshot {src}: {last}")
 
 
 def rows_from_db(db: Path, library: Path) -> list[Recording]:
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    library_root = Path(library).resolve()
+    try:
+        conn = sqlite3.connect(_sqlite_ro_uri(Path(db)), uri=True)
+    except sqlite3.DatabaseError as e:
+        raise AppleLibraryUnreadable(f"Could not open snapshot {db}: {e}") from e
     conn.row_factory = sqlite3.Row
     try:
         missing = {}
@@ -107,21 +150,30 @@ def rows_from_db(db: Path, library: Path) -> list[Recording]:
         if missing:
             raise AppleSchemaChanged(f"Apple schema changed: missing {missing}")
         out = []
-        for r in conn.execute("SELECT r.*, f.ZENCRYPTEDNAME AS folder_name FROM ZCLOUDRECORDING r "
-                              "LEFT JOIN ZFOLDER f ON r.ZFOLDER = f.Z_PK ORDER BY r.ZDATE"):
+        for r in conn.execute(
+            "SELECT r.*, f.ZENCRYPTEDNAME AS folder_name FROM ZCLOUDRECORDING r "
+            "LEFT JOIN ZFOLDER f ON r.ZFOLDER = f.Z_PK ORDER BY r.ZDATE"
+        ):
             if r["ZDATE"] is None or not r["ZUNIQUEID"]:
                 continue
+            rec_id = str(r["ZUNIQUEID"]).strip().lower()
+            if not _is_safe_id(rec_id):
+                continue
             recorded = (CORE_DATA_EPOCH + timedelta(seconds=float(r["ZDATE"]))).replace(microsecond=0)
-            audio = library / r["ZPATH"] if r["ZPATH"] else None
-            out.append(Recording(
-                id=str(r["ZUNIQUEID"]).lower(),
-                title=str(r["ZENCRYPTEDTITLE"] or r["ZCUSTOMLABEL"] or "Untitled"),
-                recorded_at=recorded,
-                utc_offset_minutes=utc_offset_minutes(recorded, r["ZPATH"]),
-                duration_s=float(r["ZDURATION"]) if r["ZDURATION"] is not None else None,
-                folder=r["folder_name"],
-                path=audio if audio and audio.exists() else None))
+            out.append(
+                Recording(
+                    id=rec_id,
+                    title=str(r["ZENCRYPTEDTITLE"] or r["ZCUSTOMLABEL"] or "Untitled"),
+                    recorded_at=recorded,
+                    utc_offset_minutes=utc_offset_minutes(recorded, r["ZPATH"]),
+                    duration_s=float(r["ZDURATION"]) if r["ZDURATION"] is not None else None,
+                    folder=r["folder_name"],
+                    path=_resolve_audio_path(library_root, r["ZPATH"]),
+                )
+            )
         return out
+    except sqlite3.DatabaseError as e:
+        raise AppleLibraryUnreadable(f"Could not read database {db}: {e}") from e
     finally:
         conn.close()
 

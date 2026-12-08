@@ -12,4 +12,11 @@ build/
 uv.lock
 out/
 export/
+*.m4a
+*.qta
+CloudRecordings.db
+CloudRecordings.db-wal
+CloudRecordings.db-shm
+.skipped.json
+.murmurs.lock
 .DS_Store
