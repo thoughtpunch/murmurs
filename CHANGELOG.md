@@ -5,6 +5,18 @@ All notable changes to **murmurs** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-08
+
+### Added
+- **Recently Deleted exclusion (`ZEVICTIONDATE`) & title fallback (`ZCUSTOMLABELFORSORTING`)** in `library.py`: recordings in Apple Voice Memos' Recently Deleted trash are now excluded by default (opt in with `include_deleted=True` / `--include-deleted`), and `Recording` exposes `deleted_at`.
+- **Native QuickTime `.qta` box-seeking (`tsrp.py`)**: parses `meta → keys + ilst → data` atoms keyed `com.apple.VoiceMemos.tsrp` via pure seeking without reading audio streams (keeping bounded metadata window fallback).
+- **Full SubRip (`.srt`), WebVTT (`.vtt`), and Markdown (YAML frontmatter) export formats** (`export.py`, `tsrp.Cue`, `tsrp.cues`, `cli.py`):
+  - `murmurs export --format json|md|vtt|srt` with incremental manifest tracking.
+  - `murmurs show --format text|json|md|vtt|srt` (with `--start`/`--end` slicing).
+- **Single-snapshot stdlib SQLite FTS5 cache (`store.py`)**: replaces per-file JSON scans with `<cache>/index.sqlite` (`0600`) using SQLite FTS5 (`unicode61`) over timestamp-stripped text and one `CloudRecordings.db` snapshot per operation.
+- **`murmurs doctor` diagnostic command (`doctor.py`)**: read-only preflight check for Python, Full Disk Access, database schema, cache permissions, `[mcp]` extra, and Claude/Codex/Antigravity installation status.
+- **PyPI Trusted Publishing workflow** (`.github/workflows/publish.yml`) for zero-clone `uvx --from "murmurs[mcp]" murmurs mcp` releases, plus a companion local transcription recipe (`get_audio_path` + `whisper-mcp`) in `docs/mcp.md`.
+
 ## [0.1.0] - 2026-12-08
 
 First public release of **murmurs**.
@@ -34,4 +46,5 @@ First public release of **murmurs**.
 - **Documentation, CI & Community Standards**:
   - Custom widescreen header banner (`assets/header.png`), full `docs/` suite, `ROADMAP.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `AGENTS.md`, `robots.txt`, GitHub Actions CI, monthly Dependabot, and 100% statement & branch test coverage using synthetic data only.
 
+[0.2.0]: https://github.com/thoughtpunch/murmurs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/thoughtpunch/murmurs/releases/tag/v0.1.0

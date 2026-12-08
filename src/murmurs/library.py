@@ -50,6 +50,7 @@ class Recording:
     duration_s: float | None
     folder: str | None
     path: Path | None               # audio file, if it is on this Mac
+    deleted_at: datetime | None = None  # non-None when in Voice Memos "Recently Deleted"
 
     @property
     def local_iso(self) -> str:
@@ -134,7 +135,7 @@ def snapshot(library: Path, dest_dir: Path, retries: int = 5) -> Path:
     raise AppleLibraryUnreadable(f"Could not snapshot {src}: {last}")
 
 
-def rows_from_db(db: Path, library: Path) -> list[Recording]:
+def rows_from_db(db: Path, library: Path, include_deleted: bool = False) -> list[Recording]:
     library_root = Path(library).resolve()
     try:
         conn = sqlite3.connect(_sqlite_ro_uri(Path(db)), uri=True)
@@ -143,12 +144,17 @@ def rows_from_db(db: Path, library: Path) -> list[Recording]:
     conn.row_factory = sqlite3.Row
     try:
         missing = {}
+        table_cols: dict[str, set[str]] = {}
         for table, cols in REQUIRED.items():
             have = {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+            table_cols[table] = have
             if cols - have:
                 missing[table] = sorted(cols - have)
         if missing:
             raise AppleSchemaChanged(f"Apple schema changed: missing {missing}")
+        rec_cols = table_cols["ZCLOUDRECORDING"]
+        has_eviction = "ZEVICTIONDATE" in rec_cols
+        has_sort_label = "ZCUSTOMLABELFORSORTING" in rec_cols
         out = []
         for r in conn.execute(
             "SELECT r.*, f.ZENCRYPTEDNAME AS folder_name FROM ZCLOUDRECORDING r "
@@ -156,19 +162,26 @@ def rows_from_db(db: Path, library: Path) -> list[Recording]:
         ):
             if r["ZDATE"] is None or not r["ZUNIQUEID"]:
                 continue
+            deleted_at: datetime | None = None
+            if has_eviction and r["ZEVICTIONDATE"] is not None:
+                if not include_deleted:
+                    continue
+                deleted_at = (CORE_DATA_EPOCH + timedelta(seconds=float(r["ZEVICTIONDATE"]))).replace(microsecond=0)
             rec_id = str(r["ZUNIQUEID"]).strip().lower()
             if not _is_safe_id(rec_id):
                 continue
             recorded = (CORE_DATA_EPOCH + timedelta(seconds=float(r["ZDATE"]))).replace(microsecond=0)
+            sort_label = r["ZCUSTOMLABELFORSORTING"] if has_sort_label else None
             out.append(
                 Recording(
                     id=rec_id,
-                    title=str(r["ZENCRYPTEDTITLE"] or r["ZCUSTOMLABEL"] or "Untitled"),
+                    title=str(r["ZENCRYPTEDTITLE"] or r["ZCUSTOMLABEL"] or sort_label or "Untitled"),
                     recorded_at=recorded,
                     utc_offset_minutes=utc_offset_minutes(recorded, r["ZPATH"]),
                     duration_s=float(r["ZDURATION"]) if r["ZDURATION"] is not None else None,
                     folder=r["folder_name"],
                     path=_resolve_audio_path(library_root, r["ZPATH"]),
+                    deleted_at=deleted_at,
                 )
             )
         return out
@@ -178,10 +191,11 @@ def rows_from_db(db: Path, library: Path) -> list[Recording]:
         conn.close()
 
 
-def read_recordings(library: Path = DEFAULT_LIBRARY) -> list[Recording]:
-    """Every recording in the library, oldest first. Reads a snapshot; never writes."""
+def read_recordings(library: Path = DEFAULT_LIBRARY, include_deleted: bool = False) -> list[Recording]:
+    """Every recording in the library, oldest first. Excludes Recently Deleted unless
+    ``include_deleted=True``. Reads a snapshot; never writes."""
     tmp = Path(tempfile.mkdtemp(prefix="apple-voice-memos-"))
     try:
-        return rows_from_db(snapshot(Path(library), tmp), Path(library))
+        return rows_from_db(snapshot(Path(library), tmp), Path(library), include_deleted=include_deleted)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

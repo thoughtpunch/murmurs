@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, export
+from . import __version__, doctor, export
 from .library import DEFAULT_LIBRARY, AppleLibraryUnreadable, AppleSchemaChanged
 from .store import DEFAULT_CACHE, MemoNotFound, Store
 
@@ -16,8 +16,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     ap.add_argument("--library", type=Path, default=DEFAULT_LIBRARY, help="Voice Memos Recordings folder")
     ap.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="text cache folder")
+    ap.add_argument("--include-deleted", action="store_true", help="include recordings in Recently Deleted")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="library overview")
+    sub.add_parser("doctor", help="check Full Disk Access, schema, cache permissions, and MCP readiness")
     ls = sub.add_parser("list", help="list memos, newest first")
     ls.add_argument("--since")
     ls.add_argument("--until")
@@ -35,25 +37,38 @@ def main(argv: list[str] | None = None) -> int:
     sh.add_argument("memo", help="id, id prefix or exact title")
     sh.add_argument("--start", type=int, help="seconds")
     sh.add_argument("--end", type=int)
-    sh.add_argument("--json", action="store_true")
-    ex = sub.add_parser("export", help="write one JSON per memo; prints counts only")
+    sh.add_argument("--json", action="store_true", help="alias for --format json")
+    sh.add_argument("--format", choices=["text", "json", "md", "vtt", "srt"], default="text", help="output format")
+    ex = sub.add_parser("export", help="write one file per memo; prints counts only")
     ex.add_argument("--out", required=True, type=Path, help="output folder (created 0700)")
     ex.add_argument("--since", help="only memos recorded on or after YYYY-MM-DD (UTC)")
+    ex.add_argument("--format", choices=list(export.EXPORT_FORMATS), default="json", help="export format")
     ex.add_argument("--dry-run", action="store_true", help="count only, write nothing")
     sub.add_parser("mcp", help="run the MCP server on stdio (needs the mcp extra)")
     a = ap.parse_args(argv)
     library = a.library.expanduser()
+    cache = a.cache.expanduser()
     try:
+        if a.cmd == "doctor":
+            report = doctor.run(library, cache, include_deleted=a.include_deleted)
+            print(json.dumps(report, ensure_ascii=False, indent=1))
+            return 0 if report["ok"] else 1
         if a.cmd == "export":
-            counts = export.run(a.out.expanduser(), library,
-                                export.parse_since(a.since) if a.since else None, a.dry_run)
-            print(json.dumps({"dry_run": a.dry_run, **counts}))
+            counts = export.run(
+                a.out.expanduser(),
+                library,
+                export.parse_since(a.since) if a.since else None,
+                a.dry_run,
+                fmt=a.format,
+                include_deleted=a.include_deleted,
+            )
+            print(json.dumps({"dry_run": a.dry_run, "format": a.format, **counts}))
             return 0
+        store = Store(library, cache, include_deleted=a.include_deleted)
         if a.cmd == "mcp":
             from . import mcp_server
-            mcp_server.build(Store(library, a.cache.expanduser())).run(transport="stdio")
+            mcp_server.build(store).run(transport="stdio")
             return 0
-        store = Store(library, a.cache.expanduser())
         if a.cmd == "status":
             out = store.stats()
         elif a.cmd == "list":
@@ -61,8 +76,21 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "search":
             out = store.search(a.query, a.since, a.until, a.limit, a.context)
         else:
+            fmt = "json" if a.json else a.format
+            if fmt in ("srt", "vtt"):
+                _, words = store.get_words(a.memo)
+                if a.start is not None or a.end is not None:
+                    lo = (a.start or 0) * 1000
+                    hi = a.end * 1000 if a.end is not None else 10**12
+                    words = [w for w in words if lo <= w.start_ms <= hi]
+                rendered = export.format_srt(words) if fmt == "srt" else export.format_vtt(words)
+                print(rendered, end="")
+                return 0
             out = store.get(a.memo, a.start, a.end, max_chars=10**9)
-            if not a.json:
+            if fmt == "md":
+                print(export.format_markdown(out), end="")
+                return 0
+            if fmt == "text":
                 print(f"{out['title']}  {out['recorded_at']}  {out['id']}\n")
                 print(out["text"] or "(no transcript)")
                 return 0

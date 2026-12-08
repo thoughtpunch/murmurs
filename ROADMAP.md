@@ -21,22 +21,25 @@ This roadmap outlines the planned evolution of **murmurs**. All milestones adher
 
 ---
 
-## v0.2.0 — Packaging, Diagnostics & Export Formats
+## v0.2.0 — FTS5 Search, Native `.qta` Seeking, SRT/VTT/MD Export & Diagnostics *(Current)*
 
-- **PyPI release** enabling zero-clone `uvx --from "murmurs[mcp]" murmurs mcp` and `pip install murmurs`
-- **`murmurs doctor`** diagnostic subcommand to verify Full Disk Access, Apple library path, cache permissions, Python/MCP extra status, and installed agent integrations
-- **Additional export formats** for `murmurs export --format`: Markdown (`.md` with YAML frontmatter), WebVTT (`.vtt`), and SubRip (`.srt`)
-- **Folder & language breakdown** in `murmurs status` / `library_status`
+- Exclude Apple Voice Memos **Recently Deleted** (`ZEVICTIONDATE IS NOT NULL`) by default + `ZCUSTOMLABELFORSORTING` title fallback
+- Native QuickTime `meta → keys + ilst → data` box-seeking for `.qta` (`com.apple.VoiceMemos.tsrp`) without scanning audio bytes
+- Single-snapshot stdlib SQLite FTS5 cache (`<cache>/index.sqlite`, `0600`) for sub-millisecond search
+- Full **Markdown** (YAML frontmatter), **WebVTT** (`.vtt`), and **SubRip** (`.srt`) export in both `murmurs export --format` and `murmurs show --format`
+- **`murmurs doctor`** read-only preflight diagnostic command
+- PyPI Trusted Publishing workflow (`.github/workflows/publish.yml`) enabling zero-clone `uvx --from "murmurs[mcp]" murmurs mcp`
+- Companion local transcription recipe (`get_audio_path` + `whisper-mcp`) in `docs/mcp.md`
 
 ---
 
-## v0.3.0 — Fast Stdlib Full-Text Search & MCP Resources
+## v0.3.0 — MCP Resource Templates & Sync Workflows
 
-- **Optional SQLite FTS5 cache index** (using Python's built-in `sqlite3`, preserving zero core dependencies) for instant BM25-ranked search, boolean queries, and snippet highlighting across libraries with thousands of recordings
 - **MCP resource templates**:
   - `murmurs://memos/recent` — recent memo list
   - `murmurs://memo/{id}` — direct read-only transcript resource
-- **Incremental `murmurs watch`** or launchd-friendly sync mode for keeping a local Markdown/JSON archive automatically up to date
+- **Folder & language breakdown** in `murmurs status` / `library_status`
+- **Incremental `murmurs watch`** or launchd-friendly sync mode for keeping a local Markdown/JSON/SRT archive automatically up to date
 
 ---
 

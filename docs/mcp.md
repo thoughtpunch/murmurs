@@ -227,4 +227,42 @@ Returns the on-disk path to Apple's original `.m4a` or `.qta` file for playback 
 
 ## Error Handling
 
-Domain failures (`MemoNotFound`, `AppleLibraryUnreadable`, `AppleSchemaChanged`) are raised cleanly as MCP `ToolError` responses rather than crashing the stdio server.
+Domain failures (`MemoNotFound`, `AppleLibraryUnreadable`, `AppleSchemaChanged`, invalid dates, or unwritable cache paths) are raised cleanly as MCP `ToolError` responses rather than crashing the stdio server.
+
+---
+
+## Companion Local Transcription Recipe (for `has_transcript: false`)
+
+`murmurs` intentionally never bundles a speech-to-text model or `ffmpeg`. For older or very short recordings where Apple has not generated an embedded transcript (`has_transcript: false` and `audio_on_this_mac: true`), pair `murmurs`'s `get_audio_path` tool with a local transcription MCP server (such as `whisper-mcp` backed by `whisper.cpp`) or local CLI:
+
+```json
+{
+  "mcpServers": {
+    "murmurs": {
+      "command": "murmurs",
+      "args": ["mcp"]
+    },
+    "whisper": {
+      "command": "npx",
+      "args": ["-y", "whisper-mcp"]
+    }
+  }
+}
+```
+
+Workflow:
+1. Assistant calls `murmurs.list_memos` / `murmurs.get_memo` and sees `has_transcript: false`.
+2. Assistant calls `murmurs.get_audio_path(memo=...)` to obtain the read-only local `.m4a`/`.qta` path.
+3. Assistant passes that path to your local transcription tool without modifying Apple's original file.
+
+---
+
+## Zero-Clone `uvx` Setup (Once Published on PyPI)
+
+When published to PyPI via [.github/workflows/publish.yml](../.github/workflows/publish.yml), any MCP client can launch `murmurs` directly without cloning:
+
+```sh
+claude mcp add --scope user murmurs -- uvx --from "murmurs[mcp]" murmurs mcp
+codex mcp add murmurs -- uvx --from "murmurs[mcp]" murmurs mcp
+agy mcp add murmurs -- uvx --from "murmurs[mcp]" murmurs mcp
+```

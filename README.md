@@ -23,7 +23,8 @@
 - **Zero transcription.** Apple transcribes Voice Memos on-device and embeds the timestamped text inside each audio file. `murmurs` extracts it directly—nothing is uploaded and no AI model runs.
 - **Strictly read-only.** Apple's `CloudRecordings.db` is opened `mode=ro` and snapshotted via SQLite's Online Backup API into a temporary copy that is deleted immediately. Your Voice Memos library is never modified.
 - **Zero core dependencies.** Pure Python 3.10+ standard library for the library and CLI. The MCP server is an optional extra (`murmurs[mcp]`).
-- **Handles both `.m4a` and `.qta`.** Seeks ISO-BMFF `tsrp` boxes in `.m4a` files without reading audio streams, and scans bounded metadata windows in newer `.qta` recordings.
+- **Handles both `.m4a` and `.qta`.** Seeks ISO-BMFF `tsrp` boxes in `.m4a` files and QuickTime `meta → keys/ilst/data` atoms (`com.apple.VoiceMemos.tsrp`) in `.qta` files without reading audio streams.
+- **Fast stdlib SQLite FTS5 cache.** Single-snapshot sync into `~/Library/Caches/murmurs/index.sqlite` (`0600`) with instant FTS5 search, automatic pruning of deleted/Recently Deleted memos, and zero extra dependencies.
 - **First-class AI assistant integration.** Ships with a read-only stdio MCP server (annotated tools, resource, and prompts), an [Agent Skill](https://agentskills.io), and ready-to-use slash commands for **Claude Code**, **OpenAI Codex**, and **Google Antigravity (`agy`)**.
 
 ---
@@ -134,14 +135,18 @@ See [docs/slash-commands.md](docs/slash-commands.md) for usage examples across e
 
 ```sh
 murmurs --version
+murmurs doctor                                  # verify Full Disk Access, schema, cache & MCP setup
 murmurs status                                  # counts, date range, total hours
-murmurs list --since 2026-11-01 --limit 20      # newest first
+murmurs list --since 2026-11-01 --limit 20      # newest first (excludes Recently Deleted)
 murmurs list --folder Ideas --title roof        # filter by folder and title
-murmurs search "roof estimate"                  # all words in the same paragraph
+murmurs search "roof estimate"                  # FTS5-backed paragraph search
 murmurs search '"exact phrase"' --since 2026-10-01
 murmurs show <id | id-prefix | exact title>     # readable transcript with [m:ss] marks
 murmurs show <id> --start 600 --end 900 --json  # slice ten to fifteen minutes in as JSON
-murmurs export --out ~/voice-memos --dry-run    # incremental JSON export (prints counts only)
+murmurs show <id> --format srt                  # SubRip (.srt) subtitles with millisecond cues
+murmurs show <id> --format vtt                  # WebVTT (.vtt) captions with millisecond cues
+murmurs show <id> --format md                   # Markdown with YAML frontmatter
+murmurs export --out ~/voice-memos --format md --dry-run   # incremental json|md|vtt|srt export
 murmurs mcp                                     # start stdio MCP server
 ```
 

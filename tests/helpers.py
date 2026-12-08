@@ -39,6 +39,7 @@ def m4a(words: list[tuple[str, float]], locale: str = "en_US") -> bytes:
 
 
 def qta(words: list[tuple[str, float]], locale: str = "en_US") -> bytes:
+    """QuickTime audio with loose sentinel JSON (tests fallback scanner)."""
     runs: list = []
     table: list[dict] = []
     for i, (w, t) in enumerate(words):
@@ -51,6 +52,33 @@ def qta(words: list[tuple[str, float]], locale: str = "en_US") -> bytes:
         }
     ).encode()
     return box(b"ftyp", b"qt  ") + b"\x00\x00\x00\x10junkjunk\x00\x01" + raw + b"\x00tail"
+
+
+def qta_structured(words: list[tuple[str, float]], locale: str = "en_US") -> bytes:
+    """Spec-accurate QuickTime .qta with moov -> trak -> meta -> hdlr + keys + ilst -> data."""
+    runs: list = []
+    table: list[dict] = []
+    for i, (w, t) in enumerate(words):
+        runs += [w, i]
+        table.append({"timeRange": [t, t + 0.3]})
+    raw = json.dumps(
+        {
+            "attributedString": {"runs": runs, "attributeTable": table},
+            "locale": {"identifier": locale},
+        }
+    ).encode()
+    key1 = b"com.apple.quicktime.software"
+    key2 = b"com.apple.VoiceMemos.tsrp"
+    keys_entries = (
+        struct.pack(">I", 8 + len(key1)) + b"mdta" + key1
+        + struct.pack(">I", 8 + len(key2)) + b"mdta" + key2
+    )
+    keys_box = box(b"keys", struct.pack(">II", 0, 2) + keys_entries)
+    item1 = box(struct.pack(">I", 1), box(b"data", struct.pack(">II", 1, 0) + b"Voice Memos"))
+    item2 = box(struct.pack(">I", 2), box(b"data", struct.pack(">II", 1, 0) + raw))
+    ilst_box = box(b"ilst", item1 + item2)
+    meta_box = box(b"meta", box(b"hdlr", b"\x00" * 4 + b"mdta") + keys_box + ilst_box)
+    return box(b"ftyp", b"qt  ") + box(b"mdat", b"\x00" * 4096) + box(b"moov", box(b"trak", meta_box))
 
 
 def create_synthetic_library(

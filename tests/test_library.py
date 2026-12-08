@@ -151,6 +151,35 @@ class LibraryTest(unittest.TestCase):
             for blocked in ("id-trav", "id-abs", "id-link", "id-dir"):
                 self.assertIsNone(by_id[blocked].path, f"{blocked} should not resolve outside library or to dir")
 
+    def test_eviction_date_and_sort_label_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / "Recordings"
+            lib.mkdir()
+            con = sqlite3.connect(lib / "CloudRecordings.db")
+            con.execute("CREATE TABLE ZFOLDER (Z_PK INTEGER PRIMARY KEY, ZENCRYPTEDNAME TEXT)")
+            con.execute(
+                "CREATE TABLE ZCLOUDRECORDING (Z_PK INTEGER PRIMARY KEY, ZDATE REAL, ZDURATION REAL, "
+                "ZENCRYPTEDTITLE TEXT, ZCUSTOMLABEL TEXT, ZCUSTOMLABELFORSORTING TEXT, "
+                "ZEVICTIONDATE REAL, ZPATH TEXT, ZUNIQUEID TEXT, ZFOLDER INTEGER)"
+            )
+            con.executemany(
+                "INSERT INTO ZCLOUDRECORDING VALUES (?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (1, 818288140.0, 20.0, None, None, "Sort Fallback Title", None, None, "ACTIVE-0001", None),
+                    (2, 818288200.0, 15.0, "Trashed memo", None, None, 818290000.0, None, "TRASH-0002", None),
+                ],
+            )
+            con.commit()
+            con.close()
+
+            active_only = read_recordings(lib)
+            self.assertEqual([(r.id, r.title, r.deleted_at) for r in active_only], [("active-0001", "Sort Fallback Title", None)])
+
+            with_deleted = read_recordings(lib, include_deleted=True)
+            self.assertEqual(len(with_deleted), 2)
+            self.assertIsNotNone(with_deleted[1].deleted_at)
+            self.assertEqual(with_deleted[1].title, "Trashed memo")
+
 
 if __name__ == "__main__":
     unittest.main()

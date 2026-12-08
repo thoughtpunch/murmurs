@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from helpers import box, box64, box_eof, qta
+from helpers import box, box64, box_eof, qta, qta_structured
 
 from murmurs import tsrp
 
@@ -117,6 +117,65 @@ class TsrpTest(unittest.TestCase):
             p_bad_sent = Path(tmp) / "bad_sent.qta"
             p_bad_sent.write_bytes(b'{"locale":{"identifier":"en_US"}}')
             self.assertIsNone(tsrp.extract(p_bad_sent))
+
+            # Spec-accurate QuickTime .qta extracted via meta -> keys + ilst -> data seeking
+            p_qta_meta = Path(tmp) / "structured.qta"
+            p_qta_meta.write_bytes(qta_structured([("QuickTime", 0.0), ("seeking.", 0.4)]))
+            with patch.object(tsrp, "_read_bounded_windows", side_effect=AssertionError("should not fall back")):
+                parsed_struct = tsrp.extract(p_qta_meta)
+            self.assertIsNotNone(parsed_struct)
+            self.assertEqual([w.text for w in tsrp.words_from_payload(parsed_struct)[0]], ["QuickTime", "seeking."])
+
+            # _find_qta_tsrp_key_index edge cases (short, truncated entry, invalid key size, missing key)
+            self.assertIsNone(tsrp._find_qta_tsrp_key_index(b"\x00\x00"))
+            self.assertIsNone(tsrp._find_qta_tsrp_key_index(struct.pack(">II", 0, 1) + b"\x00\x00"))
+            self.assertIsNone(tsrp._find_qta_tsrp_key_index(struct.pack(">II", 0, 1) + struct.pack(">I", 4) + b"mdta"))
+            other_key = b"com.apple.other"
+            self.assertIsNone(
+                tsrp._find_qta_tsrp_key_index(
+                    struct.pack(">II", 0, 1) + struct.pack(">I", 8 + len(other_key)) + b"mdta" + other_key
+                )
+            )
+
+            # _extract_qta_meta edge cases: missing keys/ilst, missing key, non-data child, invalid JSON in data
+            p_meta_empty = Path(tmp) / "meta_empty.qta"
+            p_meta_empty.write_bytes(box(b"moov", box(b"meta", b"\x00\x00\x00\x00" + box(b"keys", struct.pack(">II", 0, 0)))))
+            self.assertIsNone(tsrp.extract(p_meta_empty))
+
+            p_meta_nokey = Path(tmp) / "meta_nokey.qta"
+            p_meta_nokey.write_bytes(
+                box(
+                    b"moov",
+                    box(
+                        b"meta",
+                        box(b"hdlr", b"\x00" * 4 + b"mdta")
+                        + box(b"keys", struct.pack(">II", 0, 1) + struct.pack(">I", 8 + len(other_key)) + b"mdta" + other_key)
+                        + box(b"ilst", box(struct.pack(">I", 1), box(b"data", struct.pack(">II", 1, 0) + b"x"))),
+                    ),
+                )
+            )
+            self.assertIsNone(tsrp.extract(p_meta_nokey))
+
+            p_meta_bad_data = Path(tmp) / "meta_bad_data.qta"
+            k = tsrp.QTA_TSRP_KEY
+            p_meta_bad_data.write_bytes(
+                box(
+                    b"moov",
+                    box(
+                        b"meta",
+                        box(b"hdlr", b"\x00" * 4 + b"mdta")
+                        + box(b"keys", struct.pack(">II", 0, 1) + struct.pack(">I", 8 + len(k)) + b"mdta" + k)
+                        + box(
+                            b"ilst",
+                            box(
+                                struct.pack(">I", 1),
+                                box(b"free", b"skip") + box(b"data", struct.pack(">II", 1, 0) + b"not-json"),
+                            ),
+                        ),
+                    ),
+                )
+            )
+            self.assertIsNone(tsrp.extract(p_meta_bad_data))
 
             # Audio file with no transcript at all
             p_none = Path(tmp) / "empty.m4a"
