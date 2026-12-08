@@ -57,7 +57,7 @@ fi
 
 if [ "$with_mcp" -eq 1 ]; then
   echo "==> Installing murmurs[mcp] via uv..."
-  uv tool install --force --editable "$here[mcp]"
+  uv tool install --force --editable "${here}[mcp]"
 else
   echo "==> Installing murmurs (core, zero dependencies) via uv..."
   uv tool install --force --editable "$here"
