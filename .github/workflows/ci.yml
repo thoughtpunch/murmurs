@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-shell:
+    name: Lint & Shell Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Lint Python with ruff
+        run: uvx ruff check src tests
+      - name: Validate install.sh syntax (POSIX sh)
+        run: sh -n install.sh
+      - name: Lint install.sh with shellcheck
+        run: shellcheck install.sh
+
+  test-core-stdlib:
+    name: Zero-Dep Core (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unittest with zero third-party packages
+        run: uv run --no-project --python ${{ matrix.python-version }} python -m unittest discover -s tests -v
+
+  test-full-coverage:
+    name: Full Suite + 100% Coverage (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Create venv and install dev extras
+        run: |
+          uv venv --python ${{ matrix.python-version }}
+          uv pip install -e ".[dev]"
+      - name: Run pytest with 100% statement and branch coverage
+        run: uv run pytest --cov=src/murmurs --cov-branch --cov-report=term-missing
+
+  package-smoke:
+    name: Build & Install Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Smoke test zero-dependency wheel install
+        run: |
+          uv venv /tmp/venv-core --python 3.12
+          uv pip install --python /tmp/venv-core/bin/python dist/*.whl
+          /tmp/venv-core/bin/murmurs --version
+          /tmp/venv-core/bin/python -c "import murmurs; assert murmurs.__version__"
+      - name: Smoke test wheel install with [mcp] extra
+        run: |
+          uv venv /tmp/venv-mcp --python 3.12
+          uv pip install --python /tmp/venv-mcp/bin/python "dist/*.whl[mcp]"
+          /tmp/venv-mcp/bin/murmurs --version
+          /tmp/venv-mcp/bin/python -c "from murmurs import mcp_server; s = mcp_server.build(); assert s.name == 'murmurs'"

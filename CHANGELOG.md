@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to **murmurs** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-08
+
+First public release of **murmurs**.
+
+### Added
+- **Read-only Apple Voice Memos reader (`library.py`)**:
+  - Opens `CloudRecordings.db` with SQLite `mode=ro` and snapshots via SQLite's Online Backup API into a temporary directory that is immediately deleted.
+  - Validates required Core Data columns and fails closed with `AppleSchemaChanged` on schema drift.
+  - Infers recording local UTC offset (rounded to 15 minutes) from Apple's timestamped filename.
+- **On-device transcript extractor (`tsrp.py`)**:
+  - Seeks ISO-BMFF `tsrp` boxes in `.m4a` recordings without loading audio payloads into memory.
+  - Falls back to QuickTime metadata sentinel scanning for `.qta` recordings (handling either JSON key order, 64-bit extended boxes, ISO and QuickTime `meta` boxes, and both `runs`/`attributeTable` and legacy flat-list transcript schemas).
+  - Groups timed words into readable paragraphs on pauses (`>= 1500 ms`) or sentence boundaries after `120` words.
+- **Incremental local cache & query layer (`export.py`, `store.py`)**:
+  - Writes one `0600` JSON file per memo inside `0700` directories with `.skipped.json` caching for non-transcribed recordings.
+  - `Store` high-level API for `stats`, `list`, `find`, `get` (with `start_s`/`end_s` slicing and `offset_chars` paging), `search` (multi-word or `"exact phrase"`), and `refresh`.
+- **CLI (`cli.py`)**:
+  - Subcommands: `status`, `list`, `search`, `show`, `export`, and `mcp`, plus `--version`, `--library`, and `--cache` (`MURMURS_CACHE`).
+- **Read-only MCP Server (`mcp_server.py`, optional `murmurs[mcp]` extra)**:
+  - Five read-only annotated tools (`readOnlyHint=True`, `destructiveHint=False`, `idempotentHint=True`, `openWorldHint=False`): `library_status`, `list_memos`, `search_memos`, `get_memo`, `get_audio_path`.
+  - Read-only MCP resource `murmurs://status`.
+  - Four built-in MCP prompts: `voice_memos`, `memo_summary`, `memo_search`, `memo_actions`.
+- **Slash Commands, Agent Skill & Multi-Agent Installer**:
+  - Four slash commands (`commands/`): `/voice-memos`, `/memo-summary`, `/memo-search`, `/memo-actions`.
+  - Portable [Agent Skill](skills/apple-voice-memos/SKILL.md) (`apple-voice-memos`).
+  - Multi-agent `install.sh` configuring **Claude Code**, **OpenAI Codex**, and **Google Antigravity (`agy`)**.
+- **Documentation, CI & Community Standards**:
+  - Custom widescreen header banner (`assets/header.png`), full `docs/` suite, `ROADMAP.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `AGENTS.md`, `robots.txt`, GitHub Actions CI, monthly Dependabot, and 100% statement & branch test coverage using synthetic data only.
+
+[0.1.0]: https://github.com/thoughtpunch/murmurs/releases/tag/v0.1.0

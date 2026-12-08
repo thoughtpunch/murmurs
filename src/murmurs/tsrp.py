@@ -154,13 +154,13 @@ def extract(path: Path) -> dict[str, Any] | None:
                 parsed = parse_payload(f.read(e - s))
                 if parsed is not None:
                     return parsed
-    payload = find_payload(path.read_bytes())
-    return parse_payload(payload) if payload is not None else None
+    data = path.read_bytes()
+    return parse_payload(data) if any(x in data for x in SENTINELS) else None
 
 
 def _ms(tr: Any, prev: int) -> tuple[int, int]:
     if isinstance(tr, list) and len(tr) == 2:
-        s, e = int(round(float(tr[0]) * 1000)), int(round(float(tr[1]) * 1000))
+        s, e = round(float(tr[0]) * 1000), round(float(tr[1]) * 1000)
         return s, max(s, e)
     return prev, prev
 
@@ -186,7 +186,7 @@ def words_from_payload(parsed: dict[str, Any]) -> tuple[list[Word], str | None]:
             total = sum(len(p) for p in parts) or 1
             t = start
             for p in parts:
-                dur = int(round((end - start) * len(p) / total))
+                dur = round((end - start) * len(p) / total)
                 words.append(Word(p, t, t + dur))
                 t += dur
         return words, language

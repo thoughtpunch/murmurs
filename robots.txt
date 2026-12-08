@@ -1,0 +1,10 @@
+# robots.txt for thoughtpunch/murmurs
+# Documentation and source assets are open-source (MIT) and safe to index.
+
+User-agent: *
+Allow: /
+Disallow: /.git/
+Disallow: /.venv/
+Disallow: /dist/
+Disallow: /export/
+Disallow: /out/

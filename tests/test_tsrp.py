@@ -1,26 +1,32 @@
-"""python3 -m unittest discover -s tests   (synthetic data only; no real recordings)"""
+"""Unit tests for murmurs.tsrp (100% synthetic data)."""
 import json
 import struct
 import sys
+import tempfile
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from murmurs import tsrp  # noqa: E402
-from murmurs.library import utc_offset_minutes  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-PAYLOAD = {"attributedString": {"runs": ["Hello", 0, " there.", 1, "Later", 2],
-                                "attributeTable": [{"timeRange": [0.0, 0.4]}, {"timeRange": [0.4, 0.9]},
-                                                   {"timeRange": [5.0, 5.5]}]},
-           "locale": {"identifier": "en_US"}}
+from helpers import box, box64, box_eof, qta
+
+from murmurs import tsrp
+
+PAYLOAD = {
+    "attributedString": {
+        "runs": ["Hello", 0, " there.", 1, "Later", 2],
+        "attributeTable": [
+            {"timeRange": [0.0, 0.4]},
+            {"timeRange": [0.4, 0.9]},
+            {"timeRange": [5.0, 5.5]},
+        ],
+    },
+    "locale": {"identifier": "en_US"},
+}
 
 
-def box(typ: bytes, body: bytes) -> bytes:
-    return struct.pack(">I", 8 + len(body)) + typ + body
-
-
-class Tsrp(unittest.TestCase):
+class TsrpTest(unittest.TestCase):
     def test_m4a_box_walk(self):
         raw = json.dumps(PAYLOAD).encode()
         data = box(b"ftyp", b"M4A ") + box(b"moov", box(b"trak", box(b"udta", box(b"tsrp", raw))))
@@ -30,8 +36,105 @@ class Tsrp(unittest.TestCase):
         self.assertEqual(lang, "en-US")
         self.assertEqual(words[2].start_ms, 5000)
 
+    def test_iter_boxes_edge_cases(self):
+        raw = json.dumps(PAYLOAD).encode()
+        # 64-bit extended box (size == 1), ISO meta full-box (+4), and size == 0 to EOF
+        iso_meta = box(b"meta", b"\x00\x00\x00\x00" + box_eof(b"tsrp", raw))
+        data = box64(b"moov", iso_meta)
+        self.assertEqual(tsrp.parse_payload(tsrp.find_payload(data)), PAYLOAD)
+
+        # Truncated 64-bit header (size == 1 with fewer than 16 bytes)
+        self.assertEqual(list(tsrp._iter_boxes(struct.pack(">I", 1) + b"moov", 0, 8)), [])
+        # Invalid box size (< header) and size past end
+        self.assertEqual(list(tsrp._iter_boxes(struct.pack(">I", 4) + b"moov", 0, 8)), [])
+        self.assertEqual(list(tsrp._iter_boxes(struct.pack(">I", 99) + b"moov", 0, 8)), [])
+        # Depth limit stops recursing past depth == 8
+        nested = box(b"tsrp", raw)
+        for _ in range(10):
+            nested = box(b"moov", nested)
+        types = [t for t, _, _ in tsrp._iter_boxes(nested, 0, len(nested))]
+        self.assertNotIn(b"tsrp", types)
+
+    def test_walk_file_edge_cases(self):
+        raw = json.dumps(PAYLOAD).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            # 64-bit box + ISO meta (non-hdlr) + size==0 EOF box
+            p1 = Path(tmp) / "iso_meta.m4a"
+            p1.write_bytes(box64(b"moov", box(b"meta", b"\x00\x00\x00\x00" + box_eof(b"tsrp", raw))))
+            self.assertEqual(tsrp.extract(p1), PAYLOAD)
+
+            # QuickTime meta (no version/flags: child starts directly with hdlr)
+            p2 = Path(tmp) / "qt_meta.m4a"
+            p2.write_bytes(box(b"moov", box(b"meta", box(b"hdlr", b"mdta") + box(b"tsrp", raw))))
+            self.assertEqual(tsrp.extract(p2), PAYLOAD)
+
+            # Truncated/malformed headers in _walk_file
+            for idx, content in enumerate(
+                [
+                    struct.pack(">I", 1) + b"moov",  # size == 1, < 16 bytes
+                    struct.pack(">I", 4) + b"moov",  # size < header
+                    struct.pack(">I", 99) + b"moov",  # size > end
+                ]
+            ):
+                pf = Path(tmp) / f"bad_{idx}.m4a"
+                pf.write_bytes(content)
+                with open(pf, "rb") as f:
+                    self.assertEqual(list(tsrp._walk_file(f, 0, len(content))), [])
+
+            # _walk_file when end exceeds actual file length (len(head) < 8)
+            p_short = Path(tmp) / "short.m4a"
+            p_short.write_bytes(b"1234")
+            with open(p_short, "rb") as f:
+                self.assertEqual(list(tsrp._walk_file(f, 0, 20)), [])
+
+            # Depth limit in _walk_file
+            nested = box(b"tsrp", raw)
+            for _ in range(10):
+                nested = box(b"moov", nested)
+            p_deep = Path(tmp) / "deep.m4a"
+            p_deep.write_bytes(nested)
+            with open(p_deep, "rb") as f:
+                types = [t for t, _, _ in tsrp._walk_file(f, 0, len(nested))]
+            self.assertNotIn(b"tsrp", types)
+
+            # Invalid tsrp box followed by valid sentinel later in file falls back cleanly
+            p_fallback = Path(tmp) / "fallback.m4a"
+            p_fallback.write_bytes(box(b"tsrp", b"not-json") + b"\x00" + raw)
+            self.assertEqual(tsrp.extract(p_fallback), PAYLOAD)
+
+            # Valid .qta file extracted via sentinel fallback
+            p_qta = Path(tmp) / "voice.qta"
+            p_qta.write_bytes(qta([("Alpha", 0.0), ("Beta", 0.5)]))
+            parsed_qta = tsrp.extract(p_qta)
+            self.assertIsNotNone(parsed_qta)
+            self.assertEqual([w.text for w in tsrp.words_from_payload(parsed_qta)[0]], ["Alpha", "Beta"])
+
+            # Audio file with no transcript at all
+            p_none = Path(tmp) / "empty.m4a"
+            p_none.write_bytes(box(b"ftyp", b"M4A ") + box(b"mdat", b"\x00" * 32))
+            self.assertIsNone(tsrp.extract(p_none))
+
+    def test_brace_match_and_parse_payload_edge_cases(self):
+        self.assertIsNone(tsrp._brace_match(b"{}", -1))
+        self.assertIsNone(tsrp._brace_match(b'{"unclosed": 1', 0))
+        self.assertEqual(tsrp._brace_match(b'{"s": "a \\" } b"}rest', 0), b'{"s": "a \\" } b"}')
+
+        # None / empty / invalid UTF-8 / invalid JSON / non-dict JSON
+        self.assertIsNone(tsrp._json_with_transcript(None))
+        self.assertIsNone(tsrp._json_with_transcript(b""))
+        self.assertIsNone(tsrp._json_with_transcript(b"\xff\xfe"))
+        self.assertIsNone(tsrp._json_with_transcript(b"[1, 2, 3]"))
+
+        # First sentinel invalid, second sentinel valid
+        raw = json.dumps(PAYLOAD).encode()
+        noisy = b'junk{"locale":{"id":"x"}}{"attributedString": broken}pad' + raw + b"tail"
+        self.assertEqual(tsrp.parse_payload(noisy), PAYLOAD)
+
+        # Sentinel present but never valid transcript JSON
+        self.assertIsNone(tsrp.parse_payload(b'{"locale": {"identifier": "en_US"}}'))
+        self.assertIsNone(tsrp.parse_payload(b'{"attributedString": bad'))
+
     def test_qta_sentinel_fallback(self):
-        # .qta keeps the JSON in a QuickTime metadata item, not a tsrp box
         data = box(b"ftyp", b"qt  ") + b"\x00\x00\x00\x10junkjunk" + b"\x00\x01" + json.dumps(PAYLOAD).encode() + b"\x00tail"
         parsed = tsrp.parse_payload(tsrp.find_payload(data))
         self.assertEqual(len(tsrp.words_from_payload(parsed)[0]), 3)
@@ -39,16 +142,49 @@ class Tsrp(unittest.TestCase):
     def test_no_transcript(self):
         self.assertIsNone(tsrp.find_payload(box(b"ftyp", b"M4A ") + box(b"mdat", b"\x00" * 64)))
 
-    def test_flat_shape_splits_range_across_words(self):
-        parsed = {"attributedString": ["two words", {"timeRange": [1.0, 2.0]}]}
+    def test_flat_shape_splits_range_across_words_and_skips_blanks(self):
+        parsed = {
+            "attributedString": [
+                "   ",
+                {"timeRange": [0.0, 0.5]},
+                "two words",
+                {"timeRange": [1.0, 2.0]},
+                "bare",
+                123,
+            ]
+        }
         words, lang = tsrp.words_from_payload(parsed)
-        self.assertEqual([w.text for w in words], ["two", "words"])
+        self.assertEqual([w.text for w in words], ["two", "words", "bare"])
         self.assertEqual(words[0].start_ms, 1000)
+        self.assertEqual(words[2].start_ms, words[1].end_ms)
         self.assertIsNone(lang)
 
-    def test_paragraph_breaks_on_pause(self):
+    def test_runs_shape_edge_cases(self):
+        parsed = {
+            "attributedString": {
+                "runs": ["  ", 0, 123, 0, "ok", 99, "clamped", 0, "bad_idx", "nope"],
+                "attributeTable": [{"timeRange": [2.0, 1.0]}],  # end < start clamped to start
+            },
+            "locale": {"identifier": 42},  # non-str locale -> None
+        }
+        words, lang = tsrp.words_from_payload(parsed)
+        self.assertIsNone(lang)
+        self.assertEqual([w.text for w in words], ["ok", "clamped", "bad_idx"])
+        self.assertEqual((words[0].start_ms, words[0].end_ms), (0, 0))
+        self.assertEqual((words[1].start_ms, words[1].end_ms), (2000, 2000))
+        self.assertEqual((words[2].start_ms, words[2].end_ms), (2000, 2000))
+
+    def test_paragraph_breaks_on_pause_max_words_and_empty(self):
         words, _ = tsrp.words_from_payload(PAYLOAD)
         self.assertEqual(tsrp.paragraphs(words), [(0, "Hello there."), (5000, "Later")])
+        self.assertEqual(tsrp.paragraphs([]), [])
+        # Break on sentence end once max_words is reached
+        seq = [
+            tsrp.Word("One", 0, 100),
+            tsrp.Word("two.", 100, 200),
+            tsrp.Word("Three", 200, 300),
+        ]
+        self.assertEqual(tsrp.paragraphs(seq, gap_ms=5000, max_words=2), [(0, "One two."), (200, "Three")])
 
     def test_locale_first_key_order(self):
         raw = json.dumps({"locale": PAYLOAD["locale"], "attributedString": PAYLOAD["attributedString"]}).encode()
@@ -56,19 +192,9 @@ class Tsrp(unittest.TestCase):
             parsed = tsrp.parse_payload(tsrp.find_payload(data))
             self.assertEqual(len(tsrp.words_from_payload(parsed)[0]), 3)
 
-    def test_other_json_is_not_a_transcript(self):
-        self.assertIsNone(tsrp.parse_payload(b'{"locale": {"identifier": "en_US"}}'))
-
     def test_braces_inside_strings(self):
         p = {"attributedString": {"runs": ["a } b {", 0], "attributeTable": [{"timeRange": [0, 1]}]}}
         self.assertEqual(tsrp.parse_payload(b"xx" + json.dumps(p).encode() + b"}}"), p)
-
-
-class Offset(unittest.TestCase):
-    def test_offset_from_filename(self):
-        utc = datetime(2026, 12, 6, 22, 15, 40, tzinfo=timezone.utc)
-        self.assertEqual(utc_offset_minutes(utc, "20261206 161540-ABCD1234.qta"), -360)
-        self.assertIsNone(utc_offset_minutes(utc, "renamed.m4a"))
 
 
 if __name__ == "__main__":

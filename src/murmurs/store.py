@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 
 from . import export
@@ -98,7 +97,7 @@ class Store:
         phrase = q[1:-1].lower() if len(q) > 2 and q[0] == q[-1] == '"' else None
         words = [w for w in re.findall(r"\w+", q.lower())]
         if not words:
-            return {"total": 0, "hits": []}
+            return {"memos_matched": 0, "returned": 0, "hits": [], "speakers": "not identified"}
         hits, memos = [], 0
         for rec in reversed(self.recordings()):
             day = rec.local_iso[:10]
