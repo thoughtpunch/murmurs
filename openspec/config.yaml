@@ -1,0 +1,25 @@
+schema: spec-driven
+
+context: |
+  Project: thoughtpunch/murmurs — read-only macOS Python library, CLI, Agent Skill,
+  slash commands, and stdio MCP server for Apple Voice Memos and on-device transcripts.
+
+  Non-negotiable repository invariants (see AGENTS.md and ROADMAP.md):
+  - Core modules in src/murmurs/ (other than mcp_server.py) must stay zero-dependency (Python 3.10+ stdlib only).
+  - murmurs core must remain strictly read-only on Apple's Voice Memos library (CloudRecordings.db via SQLite mode=ro + Online Backup API snapshot, and read-only audio container reads).
+  - Never read, inspect, or commit real user Voice Memos; all tests, fixtures, demos, and spikes use synthetic/disposable data.
+  - Never invent speaker attribution; keep `"speakers": "not identified"` for Apple source outputs. Any future user-confirmed speaker annotations must live in a separate additive field with explicit provenance.
+  - Maintain 100% statement and branch coverage (`uv run pytest --cov=src/murmurs --cov-branch`), clean lint (`uv run ruff check src tests`), and standalone stdlib unittest (`python3 -m unittest discover -s tests -v`).
+
+rules:
+  proposal:
+    - "Clearly state whether the change is research-only (project convention: opsx:research on the spec-driven schema) or implementation."
+    - "Include a Prior Art / Reuse section evaluating existing modules and external prior art."
+    - "Explicitly document boundaries against murmurs's read-only core invariant and ROADMAP.md non-goals."
+  specs:
+    - "Include a substantive '## Purpose' section on every new capability spec."
+    - "Use RFC 2119 MUST/SHALL language and concrete '#### Scenario:' blocks."
+    - "Any change introducing write paths must state accurate MCP annotations, use a separate package/entrypoint when mutating external state, and explicitly address ROADMAP.md non-goals."
+    - "Every referenced codebase symbol, CLI flag, env var, or file path must be verified against src/murmurs/ and repository docs."
+  tasks:
+    - "Keep tasks verifiable and scoped; research spikes must use disposable macOS test accounts and synthetic audio fixtures only."
