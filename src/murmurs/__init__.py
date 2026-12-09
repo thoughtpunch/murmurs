@@ -12,7 +12,7 @@ from .library import (
 from .store import MemoNotFound, Store
 from .tsrp import Cue, Word, cues, extract, paragraphs, words_from_payload
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = [
     "DEFAULT_LIBRARY",
     "AppleLibraryUnreadable",

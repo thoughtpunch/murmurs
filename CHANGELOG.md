@@ -5,6 +5,17 @@ All notable changes to **murmurs** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-09
+
+### Added
+- **Post-publish PyPI `uvx` & live MCP stdio protocol smoke job** (`verify-uvx`) in `.github/workflows/publish.yml` with 120s PyPI propagation backoff, verifying both `murmurs --version` and a full `initialize` / `tools/list` / `library_status` MCP handshake against synthetic paths.
+- **Automated Homebrew tap PR job** (`update-homebrew-tap`) in `.github/workflows/publish.yml` verifying PyPI sdist SHA-256 continuity against the workflow's built `dist` artifact before updating `thoughtpunch/homebrew-tap`, plus Homebrew install docs in `README.md`.
+- **100% synthetic terminal demo generator** (`scripts/build_demo_library.py` and `docs/demo.tape`) with isolated config dirs and `scripts/` lint coverage in CI.
+
+### Changed
+- Updated CLI (`cli.py`) and `mcp_server.py` MCP extra install hints to `uv tool install 'murmurs[mcp]'` and `uvx --from 'murmurs[mcp]' murmurs mcp`.
+- Corrected stale `index.sqlite` references across `README.md`, `ROADMAP.md`, and `docs/` to `murmurs-index.sqlite`.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
@@ -51,5 +62,6 @@ First public release of **murmurs**.
 - **Documentation, CI & Community Standards**:
   - Custom widescreen header banner (`assets/header.png`), full `docs/` suite, `ROADMAP.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `AGENTS.md`, `robots.txt`, GitHub Actions CI, monthly Dependabot, and 100% statement & branch test coverage using synthetic data only.
 
+[0.2.1]: https://github.com/thoughtpunch/murmurs/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/thoughtpunch/murmurs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/thoughtpunch/murmurs/releases/tag/v0.1.0

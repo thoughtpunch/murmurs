@@ -121,8 +121,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except ImportError as e:
         print(
-            f"error: {e}. Install the MCP extra from a checkout: uv tool install '.[mcp]' "
-            "or uv tool install --from 'git+https://github.com/thoughtpunch/murmurs' 'murmurs[mcp]'",
+            f"error: {e}. Install the MCP extra: uv tool install 'murmurs[mcp]' "
+            "or run directly with uvx --from 'murmurs[mcp]' murmurs mcp",
             file=sys.stderr,
         )
         return 1

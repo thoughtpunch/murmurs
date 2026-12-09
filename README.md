@@ -37,12 +37,20 @@
 - **Strictly read-only.** Apple's `CloudRecordings.db` is opened `mode=ro` and snapshotted via SQLite's Online Backup API into a temporary copy that is deleted immediately. Your Voice Memos library is never modified.
 - **Zero core dependencies.** Pure Python 3.10+ standard library for the library and CLI. The MCP server is an optional extra (`murmurs[mcp]`).
 - **Handles both `.m4a` and `.qta`.** Seeks ISO-BMFF `tsrp` boxes in `.m4a` files and QuickTime `meta → keys/ilst/data` atoms (`com.apple.VoiceMemos.tsrp`) in `.qta` files without reading audio streams.
-- **Fast stdlib SQLite FTS5 cache.** Single-snapshot sync into `~/Library/Caches/murmurs/index.sqlite` (`0600`) with instant FTS5 search, automatic pruning of deleted/Recently Deleted memos, and zero extra dependencies.
+- **Fast stdlib SQLite FTS5 cache.** Single-snapshot sync into `~/Library/Caches/murmurs/murmurs-index.sqlite` (`0600`) with instant FTS5 search, automatic pruning of deleted/Recently Deleted memos, and zero extra dependencies.
 - **First-class AI assistant integration.** Ships with a read-only stdio MCP server (annotated tools, resource, and prompts), an [Agent Skill](https://agentskills.io), and ready-to-use slash commands for **Claude Code**, **OpenAI Codex**, and **Google Antigravity (`agy`)**.
 
 ---
 
 ## Quick Start
+
+**Homebrew (macOS CLI, zero runtime dependencies):**
+
+```sh
+brew install thoughtpunch/tap/murmurs
+```
+
+**From source + Claude Code / Codex / Antigravity setup:**
 
 ```sh
 git clone https://github.com/thoughtpunch/murmurs && cd murmurs

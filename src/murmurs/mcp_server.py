@@ -1,8 +1,8 @@
 """MCP server for Apple Voice Memos (stdio, local, read-only).
 
-Needs the optional `mcp` dependency from a checkout or git URL:
-    uv tool install ".[mcp]"
-    uv tool install --from "git+https://github.com/thoughtpunch/murmurs" "murmurs[mcp]"
+Needs the optional `mcp` dependency:
+    uv tool install "murmurs[mcp]"
+    uvx --from "murmurs[mcp]" murmurs mcp
 
 Read-only by design: Apple's library is never written. Titles, folders and deletions belong to
 the Voice Memos app.
