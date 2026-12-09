@@ -1,8 +1,8 @@
 """Export recordings as JSON, Markdown, WebVTT (.vtt), or SubRip (.srt).
 
 Text only: audio never leaves the library. Incremental: a memo is rewritten only when its
-audio file, title, folder or duration changed. Explicit exports never delete files when a memo
-is deleted in Voice Memos; live cache refreshes (``prune=True``) remove stale cache entries.
+audio file or exported metadata changed. Explicit exports never delete files unless
+``prune=True`` is requested, in which case only murmurs-owned exports are pruned.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .library import DEFAULT_LIBRARY, Recording, read_recordings
 from .tsrp import Word, cues, extract, paragraphs, words_from_payload
 
 SCHEMA = 2
+EXTRACTOR_VERSION = 3  # Bump whenever extraction/parsing behavior improves (invalidates stale .skipped.json)
 EXPORT_FORMATS = ("json", "md", "vtt", "srt")
 
 
@@ -34,21 +35,53 @@ def _subtitle_time(ms: int, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{milli:03d}"
 
 
-def format_srt(words: list[Word], gap_ms: int = 1200, max_words: int = 18) -> str:
+def _clean_srt_text(text: str) -> str:
+    return " ".join(text.split()).replace("-->", "->")
+
+
+def _escape_vtt_text(text: str) -> str:
+    cleaned = " ".join(text.split())
+    return cleaned.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def format_srt(
+    words: list[Word],
+    gap_ms: int = 1200,
+    max_words: int = 14,
+    hard_max_words: int = 18,
+    max_duration_ms: int = 7000,
+) -> str:
     """Format timed words as a valid SubRip (.srt) subtitle file."""
     blocks = []
-    for idx, cue in enumerate(cues(words, gap_ms=gap_ms, max_words=max_words), start=1):
-        end_ms = max(cue.end_ms, cue.start_ms + 1)
-        blocks.append(f"{idx}\n{_subtitle_time(cue.start_ms, ',')} --> {_subtitle_time(end_ms, ',')}\n{cue.text}")
+    prev_end = 0
+    for idx, cue in enumerate(
+        cues(words, gap_ms=gap_ms, max_words=max_words, hard_max_words=hard_max_words, max_duration_ms=max_duration_ms),
+        start=1,
+    ):
+        start_ms = max(cue.start_ms, prev_end)
+        end_ms = max(cue.end_ms, start_ms + 1)
+        prev_end = end_ms
+        blocks.append(f"{idx}\n{_subtitle_time(start_ms, ',')} --> {_subtitle_time(end_ms, ',')}\n{_clean_srt_text(cue.text)}")
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
-def format_vtt(words: list[Word], gap_ms: int = 1200, max_words: int = 18) -> str:
+def format_vtt(
+    words: list[Word],
+    gap_ms: int = 1200,
+    max_words: int = 14,
+    hard_max_words: int = 18,
+    max_duration_ms: int = 7000,
+) -> str:
     """Format timed words as a valid WebVTT (.vtt) caption file."""
     blocks = ["WEBVTT"]
-    for cue in cues(words, gap_ms=gap_ms, max_words=max_words):
-        end_ms = max(cue.end_ms, cue.start_ms + 1)
-        blocks.append(f"{_subtitle_time(cue.start_ms, '.')} --> {_subtitle_time(end_ms, '.')}\n{cue.text}")
+    prev_end = 0
+    for cue in cues(
+        words, gap_ms=gap_ms, max_words=max_words, hard_max_words=hard_max_words, max_duration_ms=max_duration_ms
+    ):
+        start_ms = max(cue.start_ms, prev_end)
+        end_ms = max(cue.end_ms, start_ms + 1)
+        prev_end = end_ms
+        blocks.append(f"{_subtitle_time(start_ms, '.')} --> {_subtitle_time(end_ms, '.')}\n{_escape_vtt_text(cue.text)}")
     return "\n\n".join(blocks) + "\n"
 
 
@@ -79,15 +112,32 @@ def format_markdown(doc: dict) -> str:
         lines.append(f"{key}: {_yaml_scalar(doc.get(key))}")
     lines.append("---")
     lines.append("")
-    lines.append(f"# {doc['title']}")
+    heading = " ".join(str(doc["title"]).splitlines()) or "Untitled"
+    lines.append(f"# {heading}")
     lines.append("")
     lines.append(doc["text"] or "(no transcript)")
     return "\n".join(lines) + "\n"
 
 
 def signature(rec: Recording) -> str:
+    """Unambiguous signature covering extractor version, metadata fields, and audio file stat."""
     st = rec.path.stat() if rec.path else None
-    return f"{SCHEMA}:{rec.title}:{rec.folder or ''}:{rec.duration_s}:{st.st_size if st else 0}:{st.st_mtime_ns if st else 0}"
+    return json.dumps(
+        [
+            EXTRACTOR_VERSION,
+            SCHEMA,
+            rec.title,
+            rec.folder,
+            rec.duration_s,
+            rec.local_iso,
+            rec.recorded_at.isoformat(timespec="seconds"),
+            str(rec.path) if rec.path else None,
+            st.st_size if st else 0,
+            st.st_mtime_ns if st else 0,
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
 def build_with_words(rec: Recording) -> tuple[dict, list[Word]] | None:
@@ -126,6 +176,13 @@ def build(rec: Recording) -> dict | None:
 
 
 def _ensure_private_dir(path: Path) -> None:
+    """Create ``path`` (with mode 0700 if newly created); reject symlinks without chmodding existing shared dirs."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to follow symlinked output directory: {path}")
+    if path.exists():
+        if not path.is_dir():
+            raise ValueError(f"Output path exists and is not a directory: {path}")
+        return
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path, 0o700)
 
@@ -137,6 +194,8 @@ def _dir_lock(out: Path, enabled: bool):
         return
     _ensure_private_dir(out)
     lock_path = out / ".murmurs.lock"
+    if lock_path.is_symlink():
+        raise ValueError(f"Refusing to follow symlinked lock file: {lock_path}")
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         os.fchmod(fd, 0o600)
@@ -156,21 +215,32 @@ def _check_non_overlapping(out: Path, library: Path) -> None:
         raise ValueError(f"Refusing to write inside Apple's Voice Memos library: {out}")
 
 
-def _prune_stale(out: Path, active_files: set[Path], ext: str) -> None:
-    for year_dir in out.iterdir():
-        if not year_dir.is_dir() or not year_dir.name.isdigit():
-            continue
-        for cached in year_dir.glob(f"*.{ext}"):
-            if cached not in active_files:
-                cached.unlink(missing_ok=True)
-
-
 def _load_json_dict(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _is_murmurs_export_json(path: Path) -> bool:
+    doc = _load_json_dict(path)
+    return isinstance(doc.get("schema"), int) and "signature" in doc and doc.get("speakers") == "not identified"
+
+
+def _prune_stale(out: Path, active_files: set[Path], ext: str, known_ids: set[str]) -> None:
+    """Remove only murmurs-owned stale export files (never unrelated user documents)."""
+    for year_dir in out.iterdir():
+        if year_dir.is_symlink() or not year_dir.is_dir() or not year_dir.name.isdigit():
+            continue
+        for cached in year_dir.glob(f"*.{ext}"):
+            if cached in active_files or cached.is_symlink():
+                continue
+            if ext == "json":
+                if _is_murmurs_export_json(cached):
+                    cached.unlink(missing_ok=True)
+            elif cached.stem in known_ids:
+                cached.unlink(missing_ok=True)
 
 
 def _render_format(fmt: str, doc: dict, words: list[Word]) -> str:
@@ -193,14 +263,13 @@ def run(
     """Export new or changed memos into ``out/<year>/<id>.<fmt>`` (``json``, ``md``, ``vtt``, or
     ``srt``). Returns counts only. Recordings with no transcript are remembered in
     ``out/.skipped.json`` (by signature) so the next run does not read them again. When
-    ``prune=True``, stale exported files for deleted, offloaded, or untranscribed memos are
-    removed."""
+    ``prune=True``, stale murmurs-owned exports for deleted, offloaded, or untranscribed memos
+    are removed (preserving exports for temporarily unreadable recordings)."""
     if fmt not in EXPORT_FORMATS:
         raise ValueError(f"Unsupported export format {fmt!r}; expected one of {', '.join(EXPORT_FORMATS)}")
     out = Path(out)
     library = Path(library)
     _check_non_overlapping(out, library)
-    recs = read_recordings(library, include_deleted=include_deleted)
     counts = {
         "recordings": 0,
         "in_range": 0,
@@ -211,10 +280,12 @@ def run(
         "written": 0,
     }
     with _dir_lock(out, enabled=not dry_run):
+        recs = read_recordings(library, include_deleted=include_deleted)
         skip_path = out / ".skipped.json"
         skipped = _load_json_dict(skip_path)
         manifest_path = out / f".exported.{fmt}.json"
         manifest = _load_json_dict(manifest_path) if fmt != "json" else {}
+        known_manifest_ids = set(manifest)
         dirty_skip = False
         dirty_manifest = False
         active_files: set[Path] = set()
@@ -233,6 +304,8 @@ def run(
                 sig = signature(rec)
             except OSError:
                 counts["unreadable"] += 1
+                if dest.exists():
+                    active_files.add(dest)
                 continue
             if skipped.get(rec.id) == sig:
                 counts["no_transcript"] += 1
@@ -245,14 +318,16 @@ def run(
                         counts["unchanged"] += 1
                         active_files.add(dest)
                         continue
-                elif manifest.get(rec.id) == sig:
+                elif manifest.get(rec.id) == sig and dest.stat().st_size > 0:
                     counts["unchanged"] += 1
                     active_files.add(dest)
                     continue
             try:
                 built = build_with_words(rec)
-            except OSError:
+            except (OSError, ValueError, OverflowError, RecursionError):
                 counts["unreadable"] += 1
+                if dest.exists():
+                    active_files.add(dest)
                 continue
             if built is None:
                 counts["no_transcript"] += 1
@@ -273,12 +348,17 @@ def run(
                 manifest[rec.id] = sig
                 dirty_manifest = True
         if prune and not dry_run and since is None:
-            _prune_stale(out, active_files, fmt)
+            _prune_stale(out, active_files, fmt, known_manifest_ids)
             live_ids = {rec.id for rec in recs}
             pruned_skipped = {k: v for k, v in skipped.items() if k in live_ids}
             if len(pruned_skipped) != len(skipped):
                 skipped = pruned_skipped
                 dirty_skip = True
+            if fmt != "json":
+                pruned_manifest = {k: v for k, v in manifest.items() if k in live_ids}
+                if len(pruned_manifest) != len(manifest):
+                    manifest = pruned_manifest
+                    dirty_manifest = True
         if dirty_skip and not dry_run:
             _write(skip_path, skipped)
         if dirty_manifest and not dry_run:

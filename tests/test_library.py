@@ -167,6 +167,8 @@ class LibraryTest(unittest.TestCase):
                 [
                     (1, 818288140.0, 20.0, None, None, "Sort Fallback Title", None, None, "ACTIVE-0001", None),
                     (2, 818288200.0, 15.0, "Trashed memo", None, None, 818290000.0, None, "TRASH-0002", None),
+                    (3, "not-a-date", 10.0, "Bad date", None, None, None, None, "BAD-DATE-0003", None),
+                    (4, 818288210.0, "bad-dur", "Bad dur", None, None, "bad-evict", None, "BAD-DUR-0004", None),
                 ],
             )
             con.commit()
@@ -176,9 +178,10 @@ class LibraryTest(unittest.TestCase):
             self.assertEqual([(r.id, r.title, r.deleted_at) for r in active_only], [("active-0001", "Sort Fallback Title", None)])
 
             with_deleted = read_recordings(lib, include_deleted=True)
-            self.assertEqual(len(with_deleted), 2)
+            self.assertEqual(len(with_deleted), 3)
             self.assertIsNotNone(with_deleted[1].deleted_at)
             self.assertEqual(with_deleted[1].title, "Trashed memo")
+            self.assertEqual((with_deleted[2].id, with_deleted[2].duration_s, with_deleted[2].deleted_at), ("bad-dur-0004", None, None))
 
 
 if __name__ == "__main__":

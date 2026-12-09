@@ -163,7 +163,7 @@ murmurs export --out ~/voice-memos --format md --dry-run   # incremental json|md
 murmurs mcp                                     # start stdio MCP server
 ```
 
-Every command except plain `show` emits JSON. The first `status`, `list`, `search`, or `show` call builds an incremental local plaintext transcript cache in `~/Library/Caches/murmurs` (mode `0700` dir / `0600` files; override with `--cache` or `MURMURS_CACHE`). Live cache refreshes automatically prune memos that were deleted, offloaded, or lost their transcript; you can wipe the cache anytime with `rm -rf ~/Library/Caches/murmurs`.
+Every command except `show` (in `text`, `md`, `vtt`, or `srt` mode) emits JSON. `status`, `list`, `search`, and `show` (in `text`/`json`/`md` mode) maintain a local SQLite FTS5 cache at `~/Library/Caches/murmurs/murmurs-index.sqlite` (mode `0700` dir / `0600` file; override with `--cache` or `MURMURS_CACHE`). Live cache refreshes automatically prune memos that were deleted, moved to Recently Deleted, offloaded, or lost their transcript (with SQLite `secure_delete=ON` + FTS5 optimize); you can wipe the cache anytime with `rm -rf ~/Library/Caches/murmurs`.
 
 See [docs/cli.md](docs/cli.md) for every flag, environment variable, and JSON schema.
 

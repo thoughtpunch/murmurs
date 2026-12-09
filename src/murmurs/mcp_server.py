@@ -8,6 +8,7 @@ Read-only by design: Apple's library is never written. Titles, folders and delet
 the Voice Memos app.
 """
 import json
+import sqlite3
 from typing import Annotated
 
 from . import __version__
@@ -51,7 +52,17 @@ def build(store: Store | None = None):
     def guard(fn):
         try:
             return fn()
-        except (MemoNotFound, AppleLibraryUnreadable, AppleSchemaChanged, ValueError, OSError) as e:
+        except (
+            MemoNotFound,
+            AppleLibraryUnreadable,
+            AppleSchemaChanged,
+            ValueError,
+            OSError,
+            sqlite3.Error,
+            RuntimeError,
+            OverflowError,
+            RecursionError,
+        ) as e:
             raise ToolError(str(e)) from None
 
     @mcp.tool(

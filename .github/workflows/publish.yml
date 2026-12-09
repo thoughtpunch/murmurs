@@ -2,30 +2,57 @@ name: Publish to PyPI
 
 on:
   release:
-    types: [published]
-  workflow_dispatch:
+    types: [released]
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build sdist & wheel
+  verify-and-build:
+    name: Verify tag, tests, and build distributions
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
           enable-cache: false
-      - name: Build distributions
+      - name: Verify release tag matches package version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          uv venv --clear --python 3.12
+          uv pip install -e ".[dev]"
+          uv run python -c "
+          import os, tomllib
+          from pathlib import Path
+          import murmurs
+          tag = os.environ['RELEASE_TAG']
+          pyproject_ver = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
+          assert murmurs.__version__ == pyproject_ver, f'{murmurs.__version__} != {pyproject_ver}'
+          assert tag == f'v{pyproject_ver}', f'Release tag {tag!r} does not match version {pyproject_ver!r}'
+          print(f'Verified tag {tag} == {pyproject_ver}')
+          "
+      - name: Run full lint and 100% coverage test suite
+        run: |
+          uv run ruff check src tests
+          uv run pytest --cov=src/murmurs --cov-branch --cov-report=term-missing
+      - name: Build sdist and wheel
         run: uv build
-      - name: Verify wheel metadata and imports
+      - name: Smoke test built wheel and sdist with [mcp] extra
         run: |
           WHEEL=$(echo dist/*.whl)
-          uv venv --clear /tmp/venv-verify --python 3.12
-          uv pip install --python /tmp/venv-verify/bin/python "${WHEEL}[mcp]"
-          /tmp/venv-verify/bin/murmurs --version
+          SDIST=$(echo dist/*.tar.gz)
+          uv venv --clear /tmp/venv-whl --python 3.12
+          uv pip install --python /tmp/venv-whl/bin/python "${WHEEL}[mcp]"
+          /tmp/venv-whl/bin/murmurs --version
+          /tmp/venv-whl/bin/python -c "from murmurs import mcp_server; assert mcp_server.build().name == 'murmurs'"
+          uv venv --clear /tmp/venv-sdist --python 3.12
+          uv pip install --python /tmp/venv-sdist/bin/python "${SDIST}[mcp]"
+          /tmp/venv-sdist/bin/murmurs --version
+          /tmp/venv-sdist/bin/python -c "from murmurs import mcp_server; assert mcp_server.build().name == 'murmurs'"
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -34,7 +61,7 @@ jobs:
 
   publish:
     name: Publish to PyPI (Trusted Publisher)
-    needs: build
+    needs: verify-and-build
     runs-on: ubuntu-latest
     environment:
       name: pypi

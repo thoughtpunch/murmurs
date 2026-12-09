@@ -97,7 +97,7 @@ class TsrpTest(unittest.TestCase):
             # Oversized tsrp box skipped by size cap, no sentinel -> None
             p_big_tsrp = Path(tmp) / "big_tsrp.m4a"
             p_big_tsrp.write_bytes(box(b"tsrp", b"x" * 64))
-            with patch.object(tsrp, "MAX_JSON_BYTES", 16):
+            with patch.object(tsrp, "MAX_STRUCTURED_JSON_BYTES", 16):
                 self.assertIsNone(tsrp.extract(p_big_tsrp))
 
             # Bounded window scan reads head + tail for files exceeding MAX_FALLBACK_BYTES
@@ -125,6 +125,32 @@ class TsrpTest(unittest.TestCase):
                 parsed_struct = tsrp.extract(p_qta_meta)
             self.assertIsNotNone(parsed_struct)
             self.assertEqual([w.text for w in tsrp.words_from_payload(parsed_struct)[0]], ["QuickTime", "seeking."])
+
+            # QuickTime meta with leading free box still recognized by both _iter_boxes and _extract_qta_meta
+            k = tsrp.QTA_TSRP_KEY
+            p_lead_free = Path(tmp) / "leading_free.qta"
+            qt_free_bytes = box(
+                b"moov",
+                box(
+                    b"meta",
+                    box(b"free", b"")
+                    + box(b"hdlr", b"\x00" * 4 + b"mdta")
+                    + box(b"keys", struct.pack(">II", 0, 1) + struct.pack(">I", 8 + len(k)) + b"mdta" + k)
+                    + box(b"ilst", box(struct.pack(">I", 1), box(b"data", struct.pack(">II", 1, 0) + raw))),
+                ),
+            )
+            p_lead_free.write_bytes(qt_free_bytes)
+            with patch.object(tsrp, "_read_bounded_windows", side_effect=AssertionError("should not fall back")):
+                self.assertEqual(tsrp.extract(p_lead_free), PAYLOAD)
+            self.assertIn(b"keys", [t for t, _, _ in tsrp._iter_boxes(qt_free_bytes, 0, len(qt_free_bytes))])
+            self.assertFalse(tsrp._is_quicktime_meta_header(b"short", 5))
+
+            # Non-mdta namespace is ignored in _find_qta_tsrp_key_index
+            self.assertIsNone(
+                tsrp._find_qta_tsrp_key_index(
+                    struct.pack(">II", 0, 1) + struct.pack(">I", 8 + len(k)) + b"udta" + k
+                )
+            )
 
             # _find_qta_tsrp_key_index edge cases (short, truncated entry, invalid key size, missing key)
             self.assertIsNone(tsrp._find_qta_tsrp_key_index(b"\x00\x00"))
@@ -192,6 +218,9 @@ class TsrpTest(unittest.TestCase):
         self.assertIsNone(tsrp._json_with_transcript(b""))
         self.assertIsNone(tsrp._json_with_transcript(b"\xff\xfe"))
         self.assertIsNone(tsrp._json_with_transcript(b"[1, 2, 3]"))
+        self.assertIsNone(tsrp._json_with_transcript(b'{"attributedString": Infinity}'))
+        self.assertEqual(tsrp._ms([float("inf"), 1.0], 500), (500, 500))
+        self.assertEqual(tsrp._ms([1e308, 1e308], 500), (500, 500))
 
         raw = json.dumps(PAYLOAD).encode()
         noisy = b'junk{"locale":{"id":"x"}}{"attributedString": broken}pad' + raw + b"tail"
@@ -269,10 +298,16 @@ class TsrpTest(unittest.TestCase):
         self.assertEqual(tsrp.paragraphs([]), [])
         seq = [
             tsrp.Word("One", 0, 100),
-            tsrp.Word("two.", 100, 200),
+            tsrp.Word('two."', 100, 200),
             tsrp.Word("Three", 200, 300),
         ]
-        self.assertEqual(tsrp.paragraphs(seq, gap_ms=5000, max_words=2), [(0, "One two."), (200, "Three")])
+        self.assertEqual(tsrp.paragraphs(seq, gap_ms=5000, max_words=2), [(0, 'One two."'), (200, "Three")])
+        # Unpunctuated monologue splits cleanly on hard_max_words and max_duration_ms
+        runon = [tsrp.Word(f"w{i}", i * 200, (i + 1) * 200) for i in range(6)]
+        split_hard = tsrp.cues(runon, gap_ms=9000, max_words=10, hard_max_words=3)
+        self.assertEqual(len(split_hard), 2)
+        split_dur = tsrp.cues(runon, gap_ms=9000, max_words=10, max_duration_ms=500)
+        self.assertGreaterEqual(len(split_dur), 3)
 
     def test_locale_first_key_order(self):
         raw = json.dumps({"locale": PAYLOAD["locale"], "attributedString": PAYLOAD["attributedString"]}).encode()

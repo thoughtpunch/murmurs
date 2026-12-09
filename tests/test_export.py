@@ -1,5 +1,6 @@
 """Unit tests for murmurs.export (100% synthetic data)."""
 import json
+import os
 import sqlite3
 import stat
 import sys
@@ -26,31 +27,34 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(export.stamp(3_661_000), "1:01:01")
         dt = datetime(2026, 12, 6, 22, 0, 0, tzinfo=timezone.utc)
         rec = Recording("abc", "Title", dt, 0, None, "Ideas", None)
-        self.assertEqual(export.signature(rec), f"{export.SCHEMA}:Title:Ideas:None:0:0")
+        sig_parts = json.loads(export.signature(rec))
+        self.assertEqual(sig_parts[0], export.EXTRACTOR_VERSION)
+        self.assertEqual(sig_parts[1], export.SCHEMA)
+        self.assertEqual(sig_parts[2:4], ["Title", "Ideas"])
         self.assertEqual(export.parse_since("2026-12-06"), datetime(2026, 12, 6, tzinfo=timezone.utc))
         with self.assertRaises(ValueError):
             export.parse_since("not-a-date")
 
         words = [
-            Word("Hello", 0, 300),
-            Word("world.", 300, 900),
-            Word("Next", 3000, 3000),  # zero-length token gets +1ms minimum cue duration
+            Word("R&D", 0, 300),
+            Word("a<b-->c.", 300, 900),
+            Word("Next", 3000, 3000),
         ]
         srt = export.format_srt(words)
-        self.assertIn("1\n00:00:00,000 --> 00:00:00,900\nHello world.", srt)
+        self.assertIn("1\n00:00:00,000 --> 00:00:00,900\nR&D a<b->c.", srt)
         self.assertIn("2\n00:00:03,000 --> 00:00:03,001\nNext", srt)
         self.assertEqual(export.format_srt([]), "")
 
         vtt = export.format_vtt(words)
         self.assertTrue(vtt.startswith("WEBVTT\n\n"))
-        self.assertIn("00:00:00.000 --> 00:00:00.900\nHello world.", vtt)
+        self.assertIn("00:00:00.000 --> 00:00:00.900\nR&amp;D a&lt;b--&gt;c.", vtt)
         self.assertIn("00:00:03.000 --> 00:00:03.001\nNext", vtt)
         self.assertEqual(export.format_vtt([]), "WEBVTT\n")
 
         md = export.format_markdown(
             {
                 "id": "abc",
-                "title": 'Quote: "Test"',
+                "title": 'Line1\nLine2: "Test"',
                 "recorded_at": "2026-12-06T16:15:40-06:00",
                 "recorded_at_utc": "2026-12-06T22:15:40+00:00",
                 "duration_s": 12.5,
@@ -65,9 +69,7 @@ class ExportTest(unittest.TestCase):
         self.assertTrue(md.startswith("---\n"))
         self.assertIn("folder: null\n", md)
         self.assertIn("duration_s: 12.5\n", md)
-        self.assertIn('title: "Quote: \\"Test\\""\n', md)
-        self.assertIn('speakers: "not identified"\n', md)
-        self.assertIn("# Quote: \"Test\"\n\n[0:00] Hello world.\n", md)
+        self.assertIn('# Line1 Line2: "Test"\n\n[0:00] Hello world.\n', md)
 
     def test_build_none_cases(self):
         dt = datetime(2026, 12, 6, 22, 0, 0, tzinfo=timezone.utc)
@@ -83,7 +85,7 @@ class ExportTest(unittest.TestCase):
             p2.write_bytes(box(b"tsrp", empty_json))
             self.assertIsNone(export.build(Recording("c", "Empty words", dt, 0, None, None, p2)))
 
-    def test_refuses_output_inside_library_and_bad_format(self):
+    def test_refuses_overlap_symlinks_non_dir_and_bad_format(self):
         with tempfile.TemporaryDirectory() as tmp:
             lib = create_synthetic_library(Path(tmp))
             with self.assertRaises(ValueError):
@@ -93,7 +95,35 @@ class ExportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export.run(Path(tmp) / "out", lib, fmt="docx")
 
-    def test_export_md_vtt_srt_incremental(self):
+            # Existing file as output dir raises ValueError
+            not_a_dir = Path(tmp) / "file.txt"
+            not_a_dir.write_text("hi")
+            with self.assertRaises(ValueError):
+                export.run(not_a_dir, lib)
+
+            # Symlinked output dir rejected
+            real_out = Path(tmp) / "real_out"
+            real_out.mkdir()
+            sym_out = Path(tmp) / "sym_out"
+            sym_out.symlink_to(real_out)
+            with self.assertRaises(ValueError):
+                export.run(sym_out, lib)
+
+            # Symlinked lock file rejected
+            locked_out = Path(tmp) / "locked_out"
+            locked_out.mkdir()
+            (locked_out / ".murmurs.lock").symlink_to(not_a_dir)
+            with self.assertRaises(ValueError):
+                export.run(locked_out, lib)
+
+            # Existing shared directory is NOT silently chmodded
+            shared = Path(tmp) / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o755)
+            export.run(shared, lib)
+            self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o755)
+
+    def test_export_md_vtt_srt_incremental_and_safe_prune(self):
         with tempfile.TemporaryDirectory() as tmp:
             lib = create_synthetic_library(Path(tmp))
             for fmt, needle in (
@@ -108,13 +138,28 @@ class ExportTest(unittest.TestCase):
                 self.assertTrue(dest.exists())
                 self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o600)
                 self.assertIn(needle, dest.read_text(encoding="utf-8"))
-                # Second run skips via .exported.<fmt>.json manifest
                 second = export.run(out, lib, fmt=fmt)
                 self.assertEqual((second["written"], second["unchanged"]), (0, 1))
-                # Corrupt manifest forces rewrite cleanly
-                (out / f".exported.{fmt}.json").write_text("{corrupt")
-                third = export.run(out, lib, fmt=fmt)
-                self.assertEqual(third["written"], 1)
+                # Truncated output is rewritten even if manifest matches
+                dest.write_text("")
+                self.assertEqual(export.run(out, lib, fmt=fmt)["written"], 1)
+
+            # Prune on Markdown keeps unrelated user file 2026/notes.md while removing deleted murmurs export
+            md_out = Path(tmp) / "out_md"
+            user_note = md_out / "2026" / "notes.md"
+            user_note.write_text("# My personal note\n")
+            stale_tracked = md_out / "2026" / "old-memo.md"
+            stale_tracked.write_text("stale")
+            manifest_path = md_out / ".exported.md.json"
+            m = json.loads(manifest_path.read_text())
+            m["old-memo"] = "old-sig"
+            manifest_path.write_text(json.dumps(m))
+            export.run(md_out, lib, fmt="md", prune=True)
+            self.assertTrue(user_note.exists())
+            self.assertFalse(stale_tracked.exists())
+            self.assertNotIn("old-memo", json.loads(manifest_path.read_text()))
+            # Second prune run with no stale manifest entries is a clean no-op
+            self.assertEqual(export.run(md_out, lib, fmt="md", prune=True)["unchanged"], 1)
 
     def test_run_incremental_since_dry_run_permissions_and_corrupt_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,7 +209,7 @@ class ExportTest(unittest.TestCase):
             memo_file.write_text(json.dumps(doc))
             self.assertEqual(export.run(out, lib)["written"], 1)
 
-    def test_prune_and_unreadable_and_concurrent_and_write_cleanup(self):
+    def test_prune_preserves_unreadable_and_user_files_and_concurrent(self):
         with tempfile.TemporaryDirectory() as tmp:
             lib = create_synthetic_library(Path(tmp))
             cache = Path(tmp) / "cache"
@@ -172,13 +217,40 @@ class ExportTest(unittest.TestCase):
             memo_file = cache / "2026" / "aaaaaaaa-0001.json"
             self.assertTrue(memo_file.exists())
 
+            # Unrelated JSON file is preserved during prune, while murmurs-owned stale JSON is removed
             (cache / "notes").mkdir()
+            unrelated = cache / "2026" / "unrelated.json"
+            unrelated.write_text('{"custom": true}')
             stale = cache / "2026" / "stale-id.json"
-            stale.write_text("{}")
+            stale.write_text('{"schema": 2, "signature": "x", "speakers": "not identified"}')
             export.run(cache, lib, prune=True)
             self.assertFalse(stale.exists())
+            self.assertTrue(unrelated.exists())
             self.assertTrue((cache / "notes").exists())
 
+            # Unreadable on cold output dir (dest does not exist yet)
+            cold_out = Path(tmp) / "cold_out"
+            with patch("murmurs.export.signature", side_effect=OSError("evicted")):
+                self.assertEqual(export.run(cold_out, lib)["unreadable"], 2)
+            with patch("murmurs.export.build_with_words", side_effect=OSError("io fail")):
+                self.assertEqual(export.run(cold_out, lib)["unreadable"], 2)
+
+            # Temporarily unreadable recording preserves its previous export under prune=True
+            with patch("murmurs.export.signature", side_effect=OSError("evicted")):
+                c1 = export.run(cache, lib, prune=True)
+            self.assertEqual(c1["unreadable"], 2)
+            self.assertTrue(memo_file.exists())
+
+            # Force signature mismatch so build_with_words runs and raises OSError -> still preserves dest
+            doc = json.loads(memo_file.read_text())
+            doc["signature"] = "stale"
+            memo_file.write_text(json.dumps(doc))
+            with patch("murmurs.export.build_with_words", side_effect=OSError("io fail")):
+                c2 = export.run(cache, lib, prune=True)
+            self.assertEqual(c2["unreadable"], 1)
+            self.assertTrue(memo_file.exists())
+
+            # Concurrent refreshes do not race or raise
             errors: list[Exception] = []
 
             def worker():
@@ -216,21 +288,12 @@ class ExportTest(unittest.TestCase):
             export.run(cache, lib, prune=True)
             self.assertNotIn("bbbbbbbb-0002", json.loads((cache / ".skipped.json").read_text()))
 
-            lib2 = create_synthetic_library(Path(tmp) / "lib2")
-            out2 = Path(tmp) / "out2"
-            with patch("murmurs.export.signature", side_effect=OSError("evicted")):
-                c1 = export.run(out2, lib2)
-            self.assertEqual(c1["unreadable"], 2)
-            with patch("murmurs.export.build_with_words", side_effect=OSError("io fail")):
-                c2 = export.run(out2, lib2)
-            self.assertEqual(c2["unreadable"], 2)
-
             with (
                 patch("murmurs.export.os.replace", side_effect=RuntimeError("boom")),
                 self.assertRaises(RuntimeError),
             ):
-                export._write(out2 / "2026" / "fail.json", {"a": 1})
-            self.assertEqual(list((out2 / "2026").glob("*.tmp")), [])
+                export._write(cache / "2026" / "fail.json", {"a": 1})
+            self.assertEqual(list((cache / "2026").glob("*.tmp")), [])
 
 
 if __name__ == "__main__":

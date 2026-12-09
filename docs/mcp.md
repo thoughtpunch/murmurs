@@ -252,6 +252,8 @@ Domain failures (`MemoNotFound`, `AppleLibraryUnreadable`, `AppleSchemaChanged`,
 }
 ```
 
+Prerequisite: `whisper-mcp` requires `whisper-cpp`, `ffmpeg`, and a local Whisper model (`brew install whisper-cpp ffmpeg`; see [`jwulff/whisper-mcp`](https://github.com/jwulff/whisper-mcp#requirements) for model download setup).
+
 Workflow:
 1. Assistant calls `murmurs.list_memos` / `murmurs.get_memo` and sees `has_transcript: false`.
 2. Assistant calls `murmurs.get_audio_path(memo=...)` to obtain the read-only local `.m4a`/`.qta` path.
