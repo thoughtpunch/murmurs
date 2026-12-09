@@ -1,7 +1,7 @@
 # Technical Research Report: Writing, Creating, and Editing Apple Voice Memos Back into the Ecosystem
 
 > **Research Scope:** macOS Apple Voice Memos (`com.apple.VoiceMemos`, inspected read-only system bundle v3.2 build 1380 on macOS 26.7.3).
-> **Data Policy:** All inspection in this report was strictly read-only against system application bundle metadata (`/System/Applications/VoiceMemos.app/Contents/Info.plist` and `Contents/Resources/Metadata.appintents/extract.actionsdata`). Zero user Voice Memos were read or touched.
+> **Data Policy:** All inspection in this report was strictly read-only against system application bundle metadata (`/System/Applications/VoiceMemos.app/Contents/Info.plist`, `Contents/PlugIns/*/Contents/Info.plist`, and `Contents/Resources/Metadata.appintents/extract.actionsdata`). Zero user Voice Memos were read or touched.
 > **Evidence Labels:** Claims below are explicitly marked as **[Bundle-Observed]**, **[Repo-Observed]**, **[Apple-Documented]**, or **[Pending Spike S1–S3]** so static bundle inspection is never conflated with unverified runtime behavior.
 
 ---
@@ -12,7 +12,7 @@
 
 1. **Direct database or filesystem writes (`CloudRecordings.db` / `group.com.apple.VoiceMemos.shared/Recordings/`) are a Hard No-Go.** **[Apple-Documented / Repo-Observed]** Core Data + `NSPersistentCloudKitContainer` relies on managed persistent history and CloudKit mirror state; direct SQLite or in-place audio container writes bypass Core Data change tracking and risk silent iCloud overwrites, sync conflicts, or store corruption.
 2. **Apple *has* implemented headless import (`RCImportRecording`) and combine (`RCCombineRecordings`) as AppIntents inside `VoiceMemos.app` 3.2 — but marked both `isDiscoverable: false`.** **[Bundle-Observed]** Only **10 of 14** AppIntents are discoverable to macOS Shortcuts (`RecordVoiceMemoIntent`, `StopRecording`, `CreateFolder`, `DeleteFolder`, `DeleteRecording`, `OpenFolder`, `SelectRecording`, `SearchRecordings`, `PlaybackVoiceMemoIntent`, `ChangeRecordingPlaybackSetting`). Critically, **no AppIntent exists** for renaming a recording, moving a recording into a folder, restoring from Recently Deleted, trimming, toggling favorite, or editing a transcript.
-3. **Classic macOS automation surfaces do not exist.** **[Bundle-Observed]** `VoiceMemos.app` is a Mac Catalyst (`UIKit`) app with **no AppleScript `.sdef` dictionary**, **no custom URL scheme (`CFBundleURLTypes: None`)**, and **no `CFBundleDocumentTypes`** (it only declares `UTExportedTypeDeclarations` for `com.apple.quicktime-audio`).
+3. **Classic macOS automation surfaces and Share Extensions do not exist.** **[Bundle-Observed]** `VoiceMemos.app` is a Mac Catalyst (`UIKit`) app with **no AppleScript `.sdef` dictionary**, **no custom URL scheme (`CFBundleURLTypes: None`)**, **no `CFBundleDocumentTypes`** (it only declares `UTExportedTypeDeclarations` for `com.apple.quicktime-audio`), **no `NSServices`**, and **no macOS Share Extension (`com.apple.share-services`)**. Unlike iOS/iPadOS (where users can manually share an `.m4a` from Files to Voice Memos and tap Save in the Share Sheet), macOS ships no Share Extension at all, and even the iOS flow is interactive UI rather than headless.
 4. **UI-driven import (`File → Import...` / drag-and-drop) or Accessibility (`AXUIElement`)** is the only path expected to invoke Apple's own Core Data + CloudKit stack for external audio import or renaming today **[Pending Spike S2]**, but it requires system-wide Accessibility TCC permission, foreground focus, and breaks across Catalyst UI updates.
 5. **Highest-leverage architectural path:** Keep `murmurs` core **100% read-only**. Solve ~90% of real AI/agent "edit" use cases (better titles, tags, virtual folders, user-confirmed speaker annotations, corrected transcripts, summaries) via a **Local Shadow Overlay Store** (`~/.config/murmurs/overlay.sqlite`, keyed by Apple's `ZUNIQUEID`), and gate any optional Shortcuts companion behind disposable-account spikes (`S1`/`S1b`) and out-of-band human confirmation.
 
@@ -32,7 +32,9 @@ Inspected `/System/Applications/VoiceMemos.app/Contents/Info.plist`:
 | `NSAppleScriptEnabled` / `OSAScriptingDefinition` | `None` / `None` | Zero AppleScript / JXA dictionary support |
 | `CFBundleURLTypes` | `None` | Zero URL scheme deep-link or write support |
 | `CFBundleDocumentTypes` | `None` | Does not register as an `open -a` document import handler |
+| `NSServices` | `None` | No macOS Services menu integration |
 | `UTExportedTypeDeclarations` | `['com.apple.quicktime-audio']` | Exports `.qta` UTI metadata only |
+| `Contents/PlugIns/` (4 `.appex` bundles) | `SpotlightIndexExtension` (`com.apple.spotlight.index`), `RecordWidgetExtension` (`com.apple.widgetkit-extension`), `VoiceMemosSettingsWidgetExtension` (`com.apple.widgetkit-extension`), `VoiceMemosIntentsExtension` (`com.apple.intents-service`, `IntentsSupported: ['RecordVoiceMemoIntent']`) | **No macOS Share Extension (`com.apple.share-services`)**; confirmed via `pluginkit -m -v`. Unlike iOS/iPadOS's interactive Files → Share → Voice Memos → Save sheet, macOS offers no share-extension import surface. |
 
 ### 2.2 Complete AppIntents Inventory (`Metadata.appintents/extract.actionsdata`) **[Bundle-Observed]**
 
@@ -180,6 +182,6 @@ Apple's `ZUNIQUEID` (`rec.id`, observed as a UUID string across `CloudRecordings
 
 ## 6. Primary Sources & Verification
 
-- **Bundle-Observed:** `/System/Applications/VoiceMemos.app/Contents/Info.plist`, `/System/Applications/VoiceMemos.app/Contents/Resources/Metadata.appintents/extract.actionsdata` (macOS 26.7.3, VoiceMemos 3.2 build 1380).
+- **Bundle-Observed:** `/System/Applications/VoiceMemos.app/Contents/Info.plist`, `/System/Applications/VoiceMemos.app/Contents/PlugIns/*/Contents/Info.plist` (verified via `pluginkit -m -v`), `/System/Applications/VoiceMemos.app/Contents/Resources/Metadata.appintents/extract.actionsdata` (macOS 26.7.3, VoiceMemos 3.2 build 1380).
 - **Repo-Observed:** `AGENTS.md`, `ROADMAP.md`, `SECURITY.md`, `src/murmurs/library.py`, `src/murmurs/tsrp.py`, `src/murmurs/store.py`, `src/murmurs/export.py`, `src/murmurs/mcp_server.py`, `tests/helpers.py`.
 - **Apple-Documented:** Apple Core Data `NSPersistentCloudKitContainer` & Persistent History Tracking documentation; Apple Voice Memos User Guide for Mac (folder deletion moves contained recordings to Recently Deleted; Clear Deleted setting supports Immediate deletion); MCP 2025-11-25 ToolAnnotations specification.
