@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/murmurs/"><img src="https://img.shields.io/pypi/v/murmurs.svg" alt="PyPI"></a>
   <a href="https://github.com/thoughtpunch/murmurs/actions/workflows/ci.yml"><img src="https://github.com/thoughtpunch/murmurs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB.svg" alt="Python 3.10+"></a>
@@ -44,13 +45,21 @@
 
 ## Quick Start
 
-**Homebrew (macOS CLI, zero runtime dependencies):**
+**Homebrew (macOS CLI + MCP server):**
 
 ```sh
 brew install thoughtpunch/tap/murmurs
 ```
 
-**From source + Claude Code / Codex / Antigravity setup:**
+**PyPI / `uv` (zero-clone MCP or CLI):**
+
+```sh
+pip install murmurs                          # CLI + Python library only (zero dependencies)
+uv tool install "murmurs[mcp]"               # CLI + MCP server
+uvx --from "murmurs[mcp]" murmurs mcp        # Zero-clone stdio MCP server
+```
+
+**From source + Claude Code / Codex / Antigravity setup (adds skill + slash commands):**
 
 ```sh
 git clone https://github.com/thoughtpunch/murmurs && cd murmurs
@@ -60,7 +69,7 @@ git clone https://github.com/thoughtpunch/murmurs && cd murmurs
 ./install.sh
 ```
 
-Or install only what you need:
+Or install only what you need from a checkout:
 
 ```sh
 uv tool install .              # CLI + Python library only (zero dependencies)
@@ -100,6 +109,21 @@ agy mcp add murmurs -- murmurs mcp
 ```
 
 **JSON Configuration (Claude Desktop, Cursor, Antigravity `mcp_config.json`, generic MCP clients)**
+
+Zero-clone via PyPI (`uvx`):
+
+```json
+{
+  "mcpServers": {
+    "murmurs": {
+      "command": "uvx",
+      "args": ["--from", "murmurs[mcp]", "murmurs", "mcp"]
+    }
+  }
+}
+```
+
+Or using an installed `murmurs` binary (via Homebrew or `uv tool install`):
 
 ```json
 {
