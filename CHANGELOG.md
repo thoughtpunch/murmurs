@@ -5,29 +5,22 @@ All notable changes to **murmurs** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-09
 
 ### Added
-- Added [CONTRIBUTORS.md](CONTRIBUTORS.md) (linked from `README.md`) listing project maintainers and prior-art acknowledgments.
-- Added an explicit **Unofficial & Unaffiliated — Trademark Notice** at the top of `README.md` and `docs/mcp.md` disclaiming any affiliation with Apple Inc. or rights in Apple trademarks, with links to official Apple documentation.
-- Enabled strict `main` branch protection ruleset (no force pushes, no branch deletion, PR required before merging, and strict required CI checks).
+- **Recently Deleted exclusion (`ZEVICTIONDATE`) & title fallback (`ZCUSTOMLABELFORSORTING`)** in `library.py`: recordings in Apple Voice Memos' Recently Deleted trash are now excluded by default (opt in with `include_deleted=True` / `--include-deleted`), and `Recording` exposes `deleted_at` (surfaced in `summary()` when present).
+- **Native QuickTime `.qta` box-seeking (`tsrp.py`)**: parses `meta → keys + ilst → data` atoms keyed `com.apple.VoiceMemos.tsrp` (verifying `mdta` namespace and handling both QuickTime and ISO `meta` boxes) via pure seeking without reading audio streams, keeping bounded metadata window fallback.
+- **Full SubRip (`.srt`), WebVTT (`.vtt`), and Markdown (YAML frontmatter) export formats** (`export.py`, `tsrp.Cue`, `tsrp.cues`, `cli.py`):
+  - `murmurs export --format json|md|vtt|srt` with incremental manifest tracking (`.exported.<fmt>.json`).
+  - `murmurs show --format text|json|md|vtt|srt` (with `--start`/`--end` slicing, WebVTT escaping, single-line Markdown headings, and hard word/duration subtitle cue limits).
+- **Single-snapshot stdlib SQLite FTS5 cache (`store.py`)**: dedicated `murmurs-index.sqlite` / `murmurs-index-all.sqlite` (`0600`) with O(log N) rowid-keyed FTS5 (`unicode61 remove_diacritics 0`), single SQL `JOIN` search, exact substring quoted phrase matching via `instr()`, `PRAGMA secure_delete = ON` + FTS5 `'optimize'` on prune, and automatic legacy v0.1 per-file cache cleanup.
+- **`murmurs doctor` diagnostic command (`doctor.py`)**: read-only preflight check for Python, SQLite FTS5, Full Disk Access, database schema, cache/index permissions, `[mcp]` (`mcp>=2.3`) availability, and Claude/Codex/Antigravity client configuration.
+- **PyPI Trusted Publishing workflow** (`.github/workflows/publish.yml`) verifying tag/version parity, full 100% coverage test suite, and wheel + sdist smoke tests before OIDC publishing, plus a companion local transcription recipe (`get_audio_path` + `whisper-mcp`) in `docs/mcp.md`.
+- **Governance & Trademark Transparency**: added [CONTRIBUTORS.md](CONTRIBUTORS.md), an explicit **Unofficial & Unaffiliated — Trademark Notice** at the top of `README.md` and `docs/mcp.md`, and strict `main` branch protection ruleset.
 
 ### Fixed
-- **SQLite FTS5 cache safety & concurrency (`store.py`)**: dedicated `murmurs-index.sqlite` / `murmurs-index-all.sqlite` (isolating `--include-deleted`), explicit ownership/library metadata checks refusing to overwrite non-murmurs DBs or unlink locked DBs, atomic snapshot+sync+read under `.murmurs.lock`, O(log N) rowid-keyed FTS5 deletes, `PRAGMA secure_delete = ON` + FTS5 `'optimize'` on prune, legacy v0.1 cache cleanup, SQL `JOIN` eliminating `IN (...)` limits, exact substring quoted search via `instr()`, and `remove_diacritics 0` accent consistency.
-- **Parser & subtitle hardening (`tsrp.py`, `export.py`)**: rejected `NaN`/`Infinity` JSON constants and guarded `OverflowError`/`RecursionError`, aligned QuickTime `meta` detection across `_iter_boxes`/`_walk_file`/`_extract_qta_meta` with `mdta` namespace verification, added hard word (`18`) and duration (`7s`) cue bounds + monotonic clamping for unpunctuated subtitles, WebVTT HTML/arrow escaping, single-line Markdown headings, unambiguous JSON signatures with `EXTRACTOR_VERSION`, symlink-safe output handling, and murmurs-owned-only pruning.
-- **CLI, `doctor`, and publish workflow (`cli.py`, `doctor.py`, `publish.yml`)**: validated non-negative limits/offsets/context and `start <= end`, returned exit code `1` on `show --format srt|vtt` without a transcript, added FTS5/file-ancestor/index-mode/MCP-config checks to `doctor`, and verified tag/version match, full 100% coverage tests, and sdist+wheel smoke tests in `publish.yml`.
-
-## [0.2.0] - 2026-12-08
-
-### Added
-- **Recently Deleted exclusion (`ZEVICTIONDATE`) & title fallback (`ZCUSTOMLABELFORSORTING`)** in `library.py`: recordings in Apple Voice Memos' Recently Deleted trash are now excluded by default (opt in with `include_deleted=True` / `--include-deleted`), and `Recording` exposes `deleted_at`.
-- **Native QuickTime `.qta` box-seeking (`tsrp.py`)**: parses `meta → keys + ilst → data` atoms keyed `com.apple.VoiceMemos.tsrp` via pure seeking without reading audio streams (keeping bounded metadata window fallback).
-- **Full SubRip (`.srt`), WebVTT (`.vtt`), and Markdown (YAML frontmatter) export formats** (`export.py`, `tsrp.Cue`, `tsrp.cues`, `cli.py`):
-  - `murmurs export --format json|md|vtt|srt` with incremental manifest tracking.
-  - `murmurs show --format text|json|md|vtt|srt` (with `--start`/`--end` slicing).
-- **Single-snapshot stdlib SQLite FTS5 cache (`store.py`)**: replaces per-file JSON scans with `<cache>/index.sqlite` (`0600`) using SQLite FTS5 (`unicode61`) over timestamp-stripped text and one `CloudRecordings.db` snapshot per operation.
-- **`murmurs doctor` diagnostic command (`doctor.py`)**: read-only preflight check for Python, Full Disk Access, database schema, cache permissions, `[mcp]` extra, and Claude/Codex/Antigravity installation status.
-- **PyPI Trusted Publishing workflow** (`.github/workflows/publish.yml`) for zero-clone `uvx --from "murmurs[mcp]" murmurs mcp` releases, plus a companion local transcription recipe (`get_audio_path` + `whisper-mcp`) in `docs/mcp.md`.
+- **Cache ownership, concurrency & safety (`store.py`, `export.py`)**: refuses to overwrite non-murmurs SQLite databases or unlink locked DBs; performs snapshot + sync + read atomically inside `.murmurs.lock`; clears stale cached transcripts when audio becomes unreadable; preserves unrelated user files and temporarily unreadable exports during `export.run(prune=True)`; rejects symlinked output dirs and lock files without chmodding pre-existing shared directories.
+- **Parser & CLI resilience (`tsrp.py`, `library.py`, `cli.py`, `mcp_server.py`)**: rejects `NaN`/`Infinity` JSON constants; isolates `OverflowError`/`RecursionError` per recording; guards non-numeric `ZDATE`/`ZEVICTIONDATE`/`ZDURATION` rows; validates non-negative `limit`/`offset`/`context` and `start <= end`; returns exit code `1` on `show --format srt|vtt` without a transcript; bumps `EXTRACTOR_VERSION = 3` in unambiguous JSON signatures so v0.1 negative `.skipped.json` entries never suppress v0.2 `.qta` extraction.
 
 ## [0.1.0] - 2026-12-08
 
