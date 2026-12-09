@@ -85,6 +85,13 @@ def _resolve_audio_path(library_root: Path, rel: str | None) -> Path | None:
     return candidate
 
 
+def _core_data_dt(value: object) -> datetime | None:
+    try:
+        return (CORE_DATA_EPOCH + timedelta(seconds=float(value))).replace(microsecond=0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def utc_offset_minutes(recorded_utc: datetime, path: str | None) -> int | None:
     """Apple names files with the local wall-clock time at recording (``20261030 105024-XXXX.m4a``);
     comparing it with the UTC date in the database gives the offset, rounded to 15 minutes."""
@@ -166,11 +173,17 @@ def rows_from_db(db: Path, library: Path, include_deleted: bool = False) -> list
             if has_eviction and r["ZEVICTIONDATE"] is not None:
                 if not include_deleted:
                     continue
-                deleted_at = (CORE_DATA_EPOCH + timedelta(seconds=float(r["ZEVICTIONDATE"]))).replace(microsecond=0)
+                deleted_at = _core_data_dt(r["ZEVICTIONDATE"])
             rec_id = str(r["ZUNIQUEID"]).strip().lower()
             if not _is_safe_id(rec_id):
                 continue
-            recorded = (CORE_DATA_EPOCH + timedelta(seconds=float(r["ZDATE"]))).replace(microsecond=0)
+            recorded = _core_data_dt(r["ZDATE"])
+            if recorded is None:
+                continue
+            try:
+                duration_s = float(r["ZDURATION"]) if r["ZDURATION"] is not None else None
+            except (TypeError, ValueError):
+                duration_s = None
             sort_label = r["ZCUSTOMLABELFORSORTING"] if has_sort_label else None
             out.append(
                 Recording(
@@ -178,7 +191,7 @@ def rows_from_db(db: Path, library: Path, include_deleted: bool = False) -> list
                     title=str(r["ZENCRYPTEDTITLE"] or r["ZCUSTOMLABEL"] or sort_label or "Untitled"),
                     recorded_at=recorded,
                     utc_offset_minutes=utc_offset_minutes(recorded, r["ZPATH"]),
-                    duration_s=float(r["ZDURATION"]) if r["ZDURATION"] is not None else None,
+                    duration_s=duration_s,
                     folder=r["folder_name"],
                     path=_resolve_audio_path(library_root, r["ZPATH"]),
                     deleted_at=deleted_at,

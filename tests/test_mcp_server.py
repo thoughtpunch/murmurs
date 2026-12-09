@@ -2,6 +2,7 @@
 import asyncio
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -143,31 +144,32 @@ class McpServerTest(unittest.TestCase):
                     "mcp",
                 ],
             )
-            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-                init = await session.initialize()
-                self.assertEqual(init.server_info.name, "murmurs")
+            with open(os.devnull, "w", encoding="utf-8") as devnull:
+                async with stdio_client(params, errlog=devnull) as (read, write), ClientSession(read, write) as session:
+                    init = await session.initialize()
+                    self.assertEqual(init.server_info.name, "murmurs")
 
-                tools = await session.list_tools()
-                self.assertEqual(len(tools.tools), 5)
+                    tools = await session.list_tools()
+                    self.assertEqual(len(tools.tools), 5)
 
-                res = await session.call_tool("library_status", {})
-                self.assertFalse(res.is_error)
-                self.assertIn('"recordings": 3', res.content[0].text)
+                    res = await session.call_tool("library_status", {})
+                    self.assertFalse(res.is_error)
+                    self.assertIn('"recordings": 3', res.content[0].text)
 
-                search_res = await session.call_tool("search_memos", {"query": '"roof leaks"'})
-                self.assertFalse(search_res.is_error)
-                self.assertIn("Roof plan", search_res.content[0].text)
+                    search_res = await session.call_tool("search_memos", {"query": '"roof leaks"'})
+                    self.assertFalse(search_res.is_error)
+                    self.assertIn("Roof plan", search_res.content[0].text)
 
-                err_res = await session.call_tool("get_memo", {"memo": "unknown-id"})
-                self.assertTrue(err_res.is_error)
+                    err_res = await session.call_tool("get_memo", {"memo": "unknown-id"})
+                    self.assertTrue(err_res.is_error)
 
-                prompts = await session.list_prompts()
-                self.assertEqual(len(prompts.prompts), 4)
+                    prompts = await session.list_prompts()
+                    self.assertEqual(len(prompts.prompts), 4)
 
-                resources = await session.list_resources()
-                self.assertEqual(len(resources.resources), 1)
-                read_res = await session.read_resource("murmurs://status")
-                self.assertEqual(json.loads(read_res.contents[0].text)["recordings"], 3)
+                    resources = await session.list_resources()
+                    self.assertEqual(len(resources.resources), 1)
+                    read_res = await session.read_resource("murmurs://status")
+                    self.assertEqual(json.loads(read_res.contents[0].text)["recordings"], 3)
 
         asyncio.run(run_client())
 

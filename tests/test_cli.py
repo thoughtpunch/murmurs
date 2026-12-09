@@ -121,6 +121,20 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("YYYY-MM-DD", err)
 
+        # Invalid subtitle show flags & missing transcript on srt/vtt return exit code 1
+        code, _, err = self._run([*self.base, "show", "Tap", "--format", "srt"])
+        self.assertEqual(code, 1)
+        self.assertIn("no transcript", err)
+
+        for bad_args in (
+            ["show", "Roof plan", "--format", "srt", "--start", "-1"],
+            ["show", "Roof plan", "--format", "vtt", "--end", "-1"],
+            ["show", "Roof plan", "--format", "srt", "--start", "10", "--end", "5"],
+        ):
+            code, _, err = self._run([*self.base, *bad_args])
+            self.assertEqual(code, 1)
+            self.assertIn("error:", err)
+
         # Unwritable cache handled cleanly without traceback
         with patch("murmurs.export._ensure_private_dir", side_effect=PermissionError("read-only fs")):
             code, _, err = self._run([*self.base, "status"])

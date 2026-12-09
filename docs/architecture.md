@@ -46,11 +46,13 @@ Words (`Word(text, start_ms, end_ms)`) are grouped into timed cues (`Cue(start_m
 
 ## 3. Single-Snapshot SQLite FTS5 Cache (`store.py`)
 
-`Store` maintains a single-file SQLite FTS5 index at `~/Library/Caches/murmurs/index.sqlite` (mode `0600` inside a `0700` directory, coordinated with `fcntl.flock` on `.murmurs.lock`):
+`Store` maintains a single-file SQLite FTS5 index at `~/Library/Caches/murmurs/murmurs-index.sqlite` (and a separate `murmurs-index-all.sqlite` when `--include-deleted` is passed) with mode `0600` inside a `0700` directory, coordinated with `fcntl.flock` on `.murmurs.lock`:
 
-- Each call takes **at most one** snapshot of `CloudRecordings.db`, diffs signatures (`schema:title:folder:duration_s:size:mtime_ns`) in memory against the `memos` table, and parses only new or changed recordings.
-- Deleted, offloaded, or no-longer-transcribed memos are pruned atomically from both `memos` and `memos_fts`.
-- `memos_fts` indexes timestamp-stripped `plain_text` using `fts5(tokenize='unicode61')`, narrowing candidate memos in sub-milliseconds before extracting exact `[m:ss]` paragraphs and context.
+- Both the `CloudRecordings.db` snapshot and cache read/write happen atomically under the cache directory lock, preventing out-of-order overwrites or cross-process races.
+- `PRAGMA secure_delete = ON` and FTS5 `'optimize'` scrub deleted transcript content from SQLite free pages and FTS segments on prune; upgrading from `v0.1` automatically cleans legacy per-file JSON cache entries.
+- Each call takes **at most one** snapshot of `CloudRecordings.db`, diffs unambiguous JSON signatures (covering extractor version, metadata, and audio stat) against `memos`, and parses only new or changed recordings.
+- Deleted memos are removed from both `memos` and `memos_fts`; offloaded or untranscribed memos retain lightweight metadata in `memos` with `has_transcript = 0` and no FTS entry.
+- `memos_fts` indexes timestamp-stripped `plain_text` using `fts5(tokenize='unicode61 remove_diacritics 0')` keyed by integer `rowid` for O(log N) updates, joined directly with `memos` on multi-word search (while quoted phrases use exact case-insensitive substring matching via SQLite `instr()`).
 
 ## 4. Multi-Format Export (`export.py`)
 

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added an explicit **Unofficial & Unaffiliated — Trademark Notice** at the top of `README.md` and `docs/mcp.md` disclaiming any affiliation with Apple Inc. or rights in Apple trademarks, with links to official Apple documentation.
 - Enabled strict `main` branch protection ruleset (no force pushes, no branch deletion, PR required before merging, and strict required CI checks).
 
+### Fixed
+- **SQLite FTS5 cache safety & concurrency (`store.py`)**: dedicated `murmurs-index.sqlite` / `murmurs-index-all.sqlite` (isolating `--include-deleted`), explicit ownership/library metadata checks refusing to overwrite non-murmurs DBs or unlink locked DBs, atomic snapshot+sync+read under `.murmurs.lock`, O(log N) rowid-keyed FTS5 deletes, `PRAGMA secure_delete = ON` + FTS5 `'optimize'` on prune, legacy v0.1 cache cleanup, SQL `JOIN` eliminating `IN (...)` limits, exact substring quoted search via `instr()`, and `remove_diacritics 0` accent consistency.
+- **Parser & subtitle hardening (`tsrp.py`, `export.py`)**: rejected `NaN`/`Infinity` JSON constants and guarded `OverflowError`/`RecursionError`, aligned QuickTime `meta` detection across `_iter_boxes`/`_walk_file`/`_extract_qta_meta` with `mdta` namespace verification, added hard word (`18`) and duration (`7s`) cue bounds + monotonic clamping for unpunctuated subtitles, WebVTT HTML/arrow escaping, single-line Markdown headings, unambiguous JSON signatures with `EXTRACTOR_VERSION`, symlink-safe output handling, and murmurs-owned-only pruning.
+- **CLI, `doctor`, and publish workflow (`cli.py`, `doctor.py`, `publish.yml`)**: validated non-negative limits/offsets/context and `start <= end`, returned exit code `1` on `show --format srt|vtt` without a transcript, added FTS5/file-ancestor/index-mode/MCP-config checks to `doctor`, and verified tag/version match, full 100% coverage tests, and sdist+wheel smoke tests in `publish.yml`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

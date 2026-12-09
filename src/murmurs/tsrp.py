@@ -14,15 +14,19 @@ to scanning bounded metadata windows if no structured box matches. Standard libr
 from __future__ import annotations
 
 import json
+import math
 import struct
 from pathlib import Path
 from typing import Any, NamedTuple
 
 SENTINELS = (b'{"attributedString":', b'{"locale":')
 QTA_TSRP_KEY = b"com.apple.VoiceMemos.tsrp"
+QTA_META_CHILDREN = {b"hdlr", b"keys", b"ilst", b"free", b"skip"}
 CONTAINERS = {b"moov", b"udta", b"meta", b"trak", b"mdia", b"minf", b"stbl", b"ilst"}
-MAX_FALLBACK_BYTES = 16 * 1024 * 1024  # Bound fallback reads to avoid loading huge audio payloads into RAM
-MAX_JSON_BYTES = 4 * 1024 * 1024       # Bound brace matching to prevent quadratic scans on malformed files
+MAX_FALLBACK_BYTES = 16 * 1024 * 1024          # Bound fallback reads to avoid loading huge audio payloads into RAM
+MAX_JSON_BYTES = 4 * 1024 * 1024               # Bound fallback brace matching to prevent quadratic scans
+MAX_STRUCTURED_JSON_BYTES = 32 * 1024 * 1024   # Structured tsrp/data boxes have explicit sizes (handles multi-hour memos)
+SENTENCE_ENDINGS = ".!?\u3002\uff1f\uff01"
 
 
 class Word(NamedTuple):
@@ -35,6 +39,15 @@ class Cue(NamedTuple):
     start_ms: int
     end_ms: int
     text: str
+
+
+def _is_quicktime_meta_header(head: bytes, available: int) -> bool:
+    """True when the bytes at the start of a ``meta`` body look like a direct QuickTime child box."""
+    if len(head) < 8:
+        return False
+    size = struct.unpack(">I", head[:4])[0]
+    typ = head[4:8]
+    return typ in QTA_META_CHILDREN and (size == 0 or size == 1 or (8 <= size <= available))
 
 
 def _iter_boxes(data: bytes, start: int, end: int, depth: int = 0):
@@ -55,8 +68,8 @@ def _iter_boxes(data: bytes, start: int, end: int, depth: int = 0):
         yield typ, off + header, off + size
         if typ in CONTAINERS and depth < 8:
             inner = off + header
-            if typ == b"meta":
-                inner += 4  # full box: version + flags
+            if typ == b"meta" and not _is_quicktime_meta_header(data[inner:inner + 8], (off + size) - inner):
+                inner += 4  # ISO full box: version + flags
             yield from _iter_boxes(data, inner, off + size, depth + 1)
         off += size
 
@@ -87,12 +100,16 @@ def _brace_match(data: bytes, i: int, max_bytes: int = MAX_JSON_BYTES) -> bytes 
     return None
 
 
+def _reject_constant(token: str) -> None:
+    raise ValueError(f"Non-finite JSON constant: {token}")
+
+
 def _json_with_transcript(chunk: bytes | None) -> dict[str, Any] | None:
     if not chunk:
         return None
     try:
-        obj = json.loads(chunk.decode("utf-8").strip("\x00 \n"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        obj = json.loads(chunk.decode("utf-8").strip("\x00 \n"), parse_constant=_reject_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) and "attributedString" in obj else None
 
@@ -155,13 +172,13 @@ def _walk_file(f, start: int, end: int, depth: int = 0):
             inner = body_start
             if typ == b"meta":
                 f.seek(inner)
-                if f.read(8)[4:8] != b"hdlr":  # ISO 'meta' is a full box; QuickTime's is not
-                    inner += 4
+                if not _is_quicktime_meta_header(f.read(8), body_end - inner):
+                    inner += 4  # ISO full box: version + flags
             yield from _walk_file(f, inner, body_end, depth + 1)
 
 
 def _find_qta_tsrp_key_index(keys_body: bytes) -> int | None:
-    """Return 1-based QuickTime metadata key index for ``com.apple.VoiceMemos.tsrp``, or None."""
+    """Return 1-based QuickTime ``mdta`` key index for ``com.apple.VoiceMemos.tsrp``, or None."""
     if len(keys_body) < 8:
         return None
     count = struct.unpack(">I", keys_body[4:8])[0]
@@ -172,8 +189,9 @@ def _find_qta_tsrp_key_index(keys_body: bytes) -> int | None:
         key_size = struct.unpack(">I", keys_body[off:off + 4])[0]
         if key_size < 8 or off + key_size > len(keys_body):
             return None
+        namespace = keys_body[off + 4:off + 8]
         key_name = keys_body[off + 8:off + key_size]
-        if key_name == QTA_TSRP_KEY:
+        if namespace == b"mdta" and key_name == QTA_TSRP_KEY:
             return idx
         off += key_size
     return None
@@ -183,7 +201,7 @@ def _extract_qta_meta(f, meta_start: int, meta_end: int) -> dict[str, Any] | Non
     """Extract ``com.apple.VoiceMemos.tsrp`` JSON from a QuickTime ``meta`` box via seeking."""
     inner = meta_start
     f.seek(inner)
-    if f.read(8)[4:8] != b"hdlr":
+    if not _is_quicktime_meta_header(f.read(8), meta_end - inner):
         inner += 4
     keys_span: tuple[int, int] | None = None
     ilst_span: tuple[int, int] | None = None
@@ -192,7 +210,7 @@ def _extract_qta_meta(f, meta_start: int, meta_end: int) -> dict[str, Any] | Non
             keys_span = (s, e)
         elif typ == b"ilst":
             ilst_span = (s, e)
-    if not keys_span or not ilst_span or keys_span[1] - keys_span[0] > MAX_JSON_BYTES:
+    if not keys_span or not ilst_span or keys_span[1] - keys_span[0] > MAX_STRUCTURED_JSON_BYTES:
         return None
     f.seek(keys_span[0])
     target_idx = _find_qta_tsrp_key_index(f.read(keys_span[1] - keys_span[0]))
@@ -202,7 +220,7 @@ def _extract_qta_meta(f, meta_start: int, meta_end: int) -> dict[str, Any] | Non
         if struct.unpack(">I", item_typ)[0] != target_idx:
             continue
         for child_typ, data_s, data_e in _walk_direct_children(f, item_s, item_e):
-            if child_typ == b"data" and data_e - data_s > 8 and (data_e - data_s - 8) <= MAX_JSON_BYTES:
+            if child_typ == b"data" and data_e - data_s > 8 and (data_e - data_s - 8) <= MAX_STRUCTURED_JSON_BYTES:
                 f.seek(data_s + 8)  # skip 4-byte type indicator + 4-byte locale indicator
                 parsed = parse_payload(f.read(data_e - data_s - 8))
                 if parsed is not None:
@@ -232,7 +250,7 @@ def extract(path: Path) -> dict[str, Any] | None:
     with open(path, "rb") as f:
         size = path.stat().st_size
         for typ, s, e in _walk_file(f, 0, size):
-            if typ == b"tsrp" and e - s <= MAX_JSON_BYTES:
+            if typ == b"tsrp" and e - s <= MAX_STRUCTURED_JSON_BYTES:
                 f.seek(s)
                 parsed = parse_payload(f.read(e - s))
                 if parsed is not None:
@@ -252,10 +270,13 @@ def extract(path: Path) -> dict[str, Any] | None:
 def _ms(tr: Any, prev: int) -> tuple[int, int]:
     if isinstance(tr, list) and len(tr) == 2:
         try:
-            s, e = round(float(tr[0]) * 1000), round(float(tr[1]) * 1000)
-        except (TypeError, ValueError):
+            a, b = float(tr[0]), float(tr[1])
+            if not (math.isfinite(a) and math.isfinite(b)):
+                return prev, prev
+            s, e = round(a * 1000), round(b * 1000)
+        except (TypeError, ValueError, OverflowError):
             return prev, prev
-        return s, max(s, e)
+        return max(0, s), max(max(0, s), e)
     return prev, prev
 
 
@@ -297,31 +318,49 @@ def words_from_payload(parsed: dict[str, Any]) -> tuple[list[Word], str | None]:
         tok, idx = runs[i], runs[i + 1]
         if not isinstance(tok, str) or not tok.strip():
             continue
+        clean = " ".join(tok.split())
         entry = table[idx] if isinstance(idx, int) and 0 <= idx < len(table) else None
         tr = entry.get("timeRange") if isinstance(entry, dict) else None
         start, end = _ms(tr, words[-1].end_ms if words else 0)
-        words.append(Word(tok.strip(), start, end))
+        words.append(Word(clean, start, end))
     return words, language
 
 
-def cues(words: list[Word], gap_ms: int = 1500, max_words: int = 120) -> list[Cue]:
-    """Group words into timed ``Cue(start_ms, end_ms, text)`` segments: a new cue starts after
-    a pause of ``gap_ms`` or at a sentence end once ``max_words`` is reached."""
+def _ends_sentence(token: str) -> bool:
+    stripped = token.rstrip("\"\'\u201d\u2019)]}")
+    return bool(stripped) and stripped[-1] in SENTENCE_ENDINGS
+
+
+def cues(
+    words: list[Word],
+    gap_ms: int = 1500,
+    max_words: int = 120,
+    hard_max_words: int | None = None,
+    max_duration_ms: int | None = None,
+) -> list[Cue]:
+    """Group words into timed ``Cue(start_ms, end_ms, text)`` segments.
+
+    Starts a new cue after a pause of ``gap_ms``, at a sentence end once ``max_words`` is
+    reached, or unconditionally when ``hard_max_words`` or ``max_duration_ms`` is exceeded
+    (ensuring unpunctuated monologues still produce readable subtitles).
+    """
     out: list[Cue] = []
     cur: list[str] = []
     start = 0
     prev_end: int | None = None
     for w in words:
         pause = prev_end is not None and w.start_ms - prev_end >= gap_ms
-        long_enough = len(cur) >= max_words and cur[-1][-1:] in ".!?"
-        if cur and (pause or long_enough):
+        sentence_break = len(cur) >= max_words and _ends_sentence(cur[-1])
+        hard_word_break = hard_max_words is not None and len(cur) >= hard_max_words
+        duration_break = max_duration_ms is not None and prev_end is not None and (w.end_ms - start) > max_duration_ms
+        if cur and (pause or sentence_break or hard_word_break or duration_break):
             end = max(start, prev_end if prev_end is not None else start)
             out.append(Cue(start, end, " ".join(cur)))
             cur = []
         if not cur:
-            start = w.start_ms
+            start = max(w.start_ms, out[-1].end_ms) if out else w.start_ms
         cur.append(w.text)
-        prev_end = w.end_ms
+        prev_end = max(w.end_ms, start)
     if cur:
         end = max(start, prev_end if prev_end is not None else start)
         out.append(Cue(start, end, " ".join(cur)))

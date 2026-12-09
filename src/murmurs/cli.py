@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--include-deleted", action="store_true", help="include recordings in Recently Deleted")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="library overview")
-    sub.add_parser("doctor", help="check Full Disk Access, schema, cache permissions, and MCP readiness")
+    sub.add_parser("doctor", help="check Full Disk Access, schema, FTS5, cache permissions, and MCP readiness")
     ls = sub.add_parser("list", help="list memos, newest first")
     ls.add_argument("--since")
     ls.add_argument("--until")
@@ -78,11 +79,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             fmt = "json" if a.json else a.format
             if fmt in ("srt", "vtt"):
-                _, words = store.get_words(a.memo)
+                if a.start is not None and a.start < 0:
+                    raise ValueError(f"start must be >= 0, got {a.start}")
+                if a.end is not None and a.end < 0:
+                    raise ValueError(f"end must be >= 0, got {a.end}")
+                if a.start is not None and a.end is not None and a.start > a.end:
+                    raise ValueError(f"start ({a.start}) must be <= end ({a.end})")
+                rec, words = store.get_words(a.memo)
+                if not words:
+                    print(f"error: no transcript for {rec.title!r}", file=sys.stderr)
+                    return 1
                 if a.start is not None or a.end is not None:
                     lo = (a.start or 0) * 1000
                     hi = a.end * 1000 if a.end is not None else 10**12
-                    words = [w for w in words if lo <= w.start_ms <= hi]
+                    words = [w for w in words if lo <= w.start_ms and w.end_ms <= hi]
                 rendered = export.format_srt(words) if fmt == "srt" else export.format_vtt(words)
                 print(rendered, end="")
                 return 0
@@ -96,7 +106,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return 0
-    except (AppleLibraryUnreadable, AppleSchemaChanged, MemoNotFound, ValueError, OSError) as e:
+    except (
+        AppleLibraryUnreadable,
+        AppleSchemaChanged,
+        MemoNotFound,
+        ValueError,
+        OSError,
+        sqlite3.Error,
+        RuntimeError,
+        OverflowError,
+        RecursionError,
+    ) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except ImportError as e:
