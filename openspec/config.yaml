@@ -1,0 +1,21 @@
+schema: spec-driven
+
+context: |
+  Project: thoughtpunch/murmurs — read-only macOS Python library, CLI, Agent Skill,
+  slash commands, and stdio MCP server for Apple Voice Memos and on-device transcripts.
+
+  Non-negotiable repository invariants (see AGENTS.md):
+  - Core modules in src/murmurs/ (other than mcp_server.py) must stay zero-dependency (Python 3.10+ stdlib only).
+  - murmurs core must remain strictly read-only on Apple's Voice Memos library (CloudRecordings.db and audio files).
+  - Never read, inspect, or commit real user Voice Memos; all tests, fixtures, and spikes use synthetic/disposable data.
+  - Never invent speaker attribution; preserve "speakers": "not identified" unless backed by an explicit user-supplied overlay.
+  - Maintain 100% statement and branch coverage plus clean ruff lint.
+
+rules:
+  proposal:
+    - Clearly state whether the change is research-only (opsx:research) or implementation.
+    - Explicitly document boundaries against murmurs's read-only core invariant.
+  specs:
+    - Use RFC 2119 MUST/SHALL language and concrete #### Scenario: blocks.
+  tasks:
+    - Keep tasks verifiable and scoped; research spikes must use disposable/synthetic libraries only.
