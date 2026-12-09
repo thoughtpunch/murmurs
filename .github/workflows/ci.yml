@@ -24,7 +24,7 @@ jobs:
         with:
           enable-cache: false
       - name: Lint Python with ruff
-        run: uvx ruff check src tests
+        run: uvx ruff check src tests scripts
       - name: Validate install.sh syntax (POSIX sh)
         run: sh -n install.sh
       - name: Lint install.sh with shellcheck
