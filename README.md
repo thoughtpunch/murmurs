@@ -18,6 +18,19 @@
 
 ---
 
+> **Unofficial & Unaffiliated — Trademark Notice**
+>
+> **murmurs** is an independent, unofficial open-source community project. It has **zero affiliation with, endorsement by, or sponsorship from Apple Inc.**
+>
+> The authors expressly disclaim any claim to, ownership of, or rights in the **"Apple"**, **"Apple Voice Memos"**, **"Voice Memos"**, **"macOS"**, **"iCloud"**, and **"QuickTime"** trademarks, which are registered trademarks of Apple Inc. ("Claude", "Codex", "Antigravity", and other product names are trademarks of their respective owners.)
+>
+> For official Apple documentation and developer resources to build your own integrations, see:
+> - [Apple Voice Memos User Guide for Mac](https://support.apple.com/guide/voice-memos/welcome/mac)
+> - [Apple Developer Documentation](https://developer.apple.com/documentation/)
+> - [Apple QuickTime File Format Specification](https://developer.apple.com/documentation/quicktime-file-format)
+
+---
+
 ## Why murmurs?
 
 - **Zero transcription.** Apple transcribes Voice Memos on-device and embeds the timestamped text inside each audio file. `murmurs` extracts it directly—nothing is uploaded and no AI model runs.
@@ -232,7 +245,7 @@ uv run pytest --cov=src/murmurs --cov-branch --cov-report=term-missing
 python3 -m unittest discover -s tests -v
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [CONTRIBUTORS.md](CONTRIBUTORS.md) for maintainers and acknowledgments.
 
 ---
 

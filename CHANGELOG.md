@@ -5,6 +5,13 @@ All notable changes to **murmurs** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Added [CONTRIBUTORS.md](CONTRIBUTORS.md) (linked from `README.md`) listing project maintainers and prior-art acknowledgments.
+- Added an explicit **Unofficial & Unaffiliated — Trademark Notice** at the top of `README.md` and `docs/mcp.md` disclaiming any affiliation with Apple Inc. or rights in Apple trademarks, with links to official Apple documentation.
+- Enabled strict `main` branch protection ruleset (no force pushes, no branch deletion, PR required before merging, and strict required CI checks).
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

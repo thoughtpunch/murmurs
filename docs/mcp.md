@@ -1,5 +1,7 @@
 # MCP Server Guide
 
+> **Unofficial & Unaffiliated — Trademark Notice:** `murmurs` is an independent, unofficial open-source community project with **zero affiliation with, endorsement by, or sponsorship from Apple Inc.** The authors expressly disclaim any claim to or rights in the **"Apple"**, **"Apple Voice Memos"**, **"Voice Memos"**, **"macOS"**, **"iCloud"**, and **"QuickTime"** trademarks. For official resources, see the [Apple Voice Memos User Guide](https://support.apple.com/guide/voice-memos/welcome/mac), [Apple Developer Documentation](https://developer.apple.com/documentation/), and the [QuickTime File Format Specification](https://developer.apple.com/documentation/quicktime-file-format).
+
 `murmurs mcp` starts a local, stdio, strictly read-only [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server exposing your macOS Apple Voice Memos library to AI assistants.
 
 ## Prerequisites
