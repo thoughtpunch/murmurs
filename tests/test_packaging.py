@@ -54,6 +54,7 @@ class PackagingAndInvariantsTest(unittest.TestCase):
             "CHANGELOG.md",
             "ROADMAP.md",
             "CONTRIBUTING.md",
+            "CONTRIBUTORS.md",
             "CODE_OF_CONDUCT.md",
             "SECURITY.md",
             "AGENTS.md",
