@@ -14,6 +14,7 @@
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB.svg" alt="Python 3.10+"></a>
   <img src="https://img.shields.io/badge/platform-macOS-000000.svg" alt="macOS">
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-Claude%20%7C%20Codex%20%7C%20Antigravity-7C3AED.svg" alt="MCP Compatible"></a>
+  <a href="https://glama.ai/mcp/servers/thoughtpunch/murmurs"><img src="https://glama.ai/mcp/servers/thoughtpunch/murmurs/badges/score.svg" alt="Glama MCP Server"></a>
   <img src="https://img.shields.io/badge/core%20deps-0%20(stdlib%20only)-10B981.svg" alt="Zero Dependencies">
 </p>
 
@@ -293,3 +294,5 @@ were used to cross-check this implementation.
 ## License
 
 [MIT](LICENSE) © 2026 thoughtpunch
+
+<!-- mcp-name: io.github.thoughtpunch/murmurs -->

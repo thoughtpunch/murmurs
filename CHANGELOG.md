@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
+### Added
+- **Official MCP Registry & Glama Directory Metadata (`server.json`, `glama.json`, `README.md`):**
+  - Added `server.json` manifest (`io.github.thoughtpunch/murmurs`) validated against Official MCP Registry schema `2025-12-11` for PyPI (`uvx`) stdio execution.
+  - Added `<!-- mcp-name: io.github.thoughtpunch/murmurs -->` PyPI ownership verification marker and live Glama score badge in `README.md`.
+  - Added `glama.json` maintainer manifest (`thoughtpunch`) for Glama MCP directory verification.
+
+### Changed
+- Updated repository hero header (`assets/header.png`) to the Swiss/industrial schematic style matching the `thoughtpunch` MCP family.
+
 ### Documentation
 - Added live [PyPI](https://pypi.org/project/murmurs/) badge, `pip install murmurs`, `uv tool install "murmurs[mcp]"`, zero-clone `uvx --from "murmurs[mcp]" murmurs mcp`, and Homebrew (`brew install thoughtpunch/tap/murmurs`) setup instructions across `README.md` and `docs/mcp.md`.
 
@@ -71,7 +82,8 @@ First public release of **murmurs**.
 - **Documentation, CI & Community Standards**:
   - Custom widescreen header banner (`assets/header.png`), full `docs/` suite, `ROADMAP.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `AGENTS.md`, `robots.txt`, GitHub Actions CI, monthly Dependabot, and 100% statement & branch test coverage using synthetic data only.
 
-[Unreleased]: https://github.com/thoughtpunch/murmurs/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/thoughtpunch/murmurs/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/thoughtpunch/murmurs/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/thoughtpunch/murmurs/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/thoughtpunch/murmurs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/thoughtpunch/murmurs/releases/tag/v0.1.0
