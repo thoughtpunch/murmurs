@@ -30,7 +30,7 @@ from murmurs import (
 
 ## High-Level API: `Store`
 
-`Store` manages a single-file stdlib SQLite FTS5 cache (`<cache>/index.sqlite`, default `~/Library/Caches/murmurs` or `MURMURS_CACHE`), performs single-snapshot refreshes, and provides fast listing, lookup, slicing, and search.
+`Store` manages a single-file stdlib SQLite FTS5 cache (`<cache>/murmurs-index.sqlite`, default `~/Library/Caches/murmurs` or `MURMURS_CACHE`), performs single-snapshot refreshes, and provides fast listing, lookup, slicing, and search.
 
 ```python
 from pathlib import Path
@@ -45,7 +45,7 @@ store = Store(
 
 ### Methods
 
-- `store.refresh() -> dict` — Single-snapshot incremental sync into `index.sqlite` (pruning deleted/offloaded/untranscribed memos). Returns counts (`recordings`, `in_range`, `no_audio_here`, `no_transcript`, `unreadable`, `unchanged`, `written`).
+- `store.refresh() -> dict` — Single-snapshot incremental sync into `murmurs-index.sqlite` (pruning deleted/offloaded/untranscribed memos). Returns counts (`recordings`, `in_range`, `no_audio_here`, `no_transcript`, `unreadable`, `unchanged`, `written`).
 - `store.recordings() -> list[Recording]` — Reads recordings from `CloudRecordings.db` (oldest first, excluding Recently Deleted unless `include_deleted=True`).
 - `store.stats() -> dict` — Single-snapshot refresh + overview counts, first/last local ISO timestamps, and total hours.
 - `store.list(since=None, until=None, title=None, folder=None, limit=25, offset=0, refresh=True) -> dict` — Returns `{"total": int, "memos": list[dict]}` newest-first.
