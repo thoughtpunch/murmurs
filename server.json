@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.thoughtpunch/murmurs",
+  "title": "murmurs — Apple Voice Memos MCP Server",
+  "description": "Read, search, and export Apple Voice Memos and on-device transcripts via read-only MCP.",
+  "repository": {
+    "url": "https://github.com/thoughtpunch/murmurs",
+    "source": "github"
+  },
+  "version": "0.2.2",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "murmurs",
+      "version": "0.2.2",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "murmurs[mcp]"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "valueHint": "subcommand"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "MURMURS_CACHE",
+          "description": "Optional override path for the SQLite FTS5 cache directory.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

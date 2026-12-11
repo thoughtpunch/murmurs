@@ -11,7 +11,7 @@ flowchart LR
     SNAP --> LIB["library.py\nRecording List\n(excludes Recently Deleted)"]
     LIB --> STORE["store.py\nSingle-Snapshot Sync"]
     TSRP --> STORE
-    STORE -->|"0600 index.sqlite\n+ FTS5"| CACHE["Local SQLite FTS5 Cache\n~/Library/Caches/murmurs"]
+    STORE -->|"0600 murmurs-index.sqlite\n+ FTS5"| CACHE["Local SQLite FTS5 Cache\n~/Library/Caches/murmurs"]
     LIB --> EXP["export.py\nJSON / Markdown / VTT / SRT"]
     TSRP --> EXP
     CACHE --> CLI["CLI (murmurs)"]
