@@ -25,7 +25,7 @@ This roadmap outlines the planned evolution of **murmurs**. All milestones adher
 
 - Exclude Apple Voice Memos **Recently Deleted** (`ZEVICTIONDATE IS NOT NULL`) by default + `ZCUSTOMLABELFORSORTING` title fallback
 - Native QuickTime `meta → keys + ilst → data` box-seeking for `.qta` (`com.apple.VoiceMemos.tsrp`) without scanning audio bytes
-- Single-snapshot stdlib SQLite FTS5 cache (`<cache>/index.sqlite`, `0600`) for sub-millisecond search
+- Single-snapshot stdlib SQLite FTS5 cache (`<cache>/murmurs-index.sqlite`, `0600`) for sub-millisecond search
 - Full **Markdown** (YAML frontmatter), **WebVTT** (`.vtt`), and **SubRip** (`.srt`) export in both `murmurs export --format` and `murmurs show --format`
 - **`murmurs doctor`** read-only preflight diagnostic command
 - PyPI Trusted Publishing workflow (`.github/workflows/publish.yml`) enabling zero-clone `uvx --from "murmurs[mcp]" murmurs mcp`
