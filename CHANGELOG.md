@@ -5,6 +5,37 @@ All notable changes to **murmurs** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.2.2] - 2026-12-09
+
+### Added
+- **Official MCP Registry & Glama Directory Metadata (`server.json`, `glama.json`, `README.md`):**
+  - Added `server.json` manifest (`io.github.thoughtpunch/murmurs`) validated against Official MCP Registry schema `2025-12-11` for PyPI (`uvx`) stdio execution.
+  - Added `<!-- mcp-name: io.github.thoughtpunch/murmurs -->` PyPI ownership verification marker and live Glama score badge in `README.md`.
+  - Added `glama.json` maintainer manifest (`thoughtpunch`) for Glama MCP directory verification.
+
+### Changed
+- Updated repository hero header (`assets/header.png`) to the Swiss/industrial schematic style matching the `thoughtpunch` MCP family.
+
+### Documentation
+- Added live [PyPI](https://pypi.org/project/murmurs/) badge, `pip install murmurs`, `uv tool install "murmurs[mcp]"`, zero-clone `uvx --from "murmurs[mcp]" murmurs mcp`, and Homebrew (`brew install thoughtpunch/tap/murmurs`) setup instructions across `README.md` and `docs/mcp.md`.
+
+## [0.2.1] - 2026-12-09
+
+### Added
+- **Live PyPI package (`murmurs` 0.2.1)** published via OIDC Trusted Publishing at [pypi.org/project/murmurs](https://pypi.org/project/murmurs/), enabling zero-clone `uvx --from "murmurs[mcp]" murmurs mcp` and `pip install murmurs`.
+- **Homebrew Tap (`thoughtpunch/homebrew-tap`)**: installable on macOS with `brew install thoughtpunch/tap/murmurs` (verified with `brew test`).
+- **Post-publish PyPI `uvx` & live MCP stdio protocol smoke job** (`verify-uvx`) in `.github/workflows/publish.yml` with 120s PyPI propagation backoff, verifying both `murmurs --version` and a full `initialize` / `tools/list` / `library_status` MCP handshake against synthetic paths.
+- **Automated Homebrew tap PR job** (`update-homebrew-tap`) in `.github/workflows/publish.yml` verifying PyPI sdist SHA-256 continuity against the workflow's built `dist` artifact before updating `thoughtpunch/homebrew-tap`, plus Homebrew install docs in `README.md`.
+- **100% synthetic terminal demo generator** (`scripts/build_demo_library.py` and `docs/demo.tape`) with isolated config dirs and `scripts/` lint coverage in CI.
+- **OpenSpec project setup** (`openspec/config.yaml` and `openspec/changes/distribution-homebrew-and-uvx/`).
+
+### Changed
+- Deduplicated `macos-latest` CI matrix to Python 3.12 while retaining full Python 3.10–3.13 Linux and zero-dep core test coverage to prevent macOS arm64 runner queue timeouts.
+- Updated CLI (`cli.py`) and `mcp_server.py` MCP extra install hints to `uv tool install 'murmurs[mcp]'` and `uvx --from 'murmurs[mcp]' murmurs mcp`.
+- Corrected stale `index.sqlite` references across `README.md`, `ROADMAP.md`, and `docs/` to `murmurs-index.sqlite`.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
@@ -51,5 +82,8 @@ First public release of **murmurs**.
 - **Documentation, CI & Community Standards**:
   - Custom widescreen header banner (`assets/header.png`), full `docs/` suite, `ROADMAP.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `AGENTS.md`, `robots.txt`, GitHub Actions CI, monthly Dependabot, and 100% statement & branch test coverage using synthetic data only.
 
+[Unreleased]: https://github.com/thoughtpunch/murmurs/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/thoughtpunch/murmurs/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/thoughtpunch/murmurs/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/thoughtpunch/murmurs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/thoughtpunch/murmurs/releases/tag/v0.1.0

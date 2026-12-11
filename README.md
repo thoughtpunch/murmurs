@@ -8,11 +8,13 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/murmurs/"><img src="https://img.shields.io/pypi/v/murmurs.svg" alt="PyPI"></a>
   <a href="https://github.com/thoughtpunch/murmurs/actions/workflows/ci.yml"><img src="https://github.com/thoughtpunch/murmurs/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB.svg" alt="Python 3.10+"></a>
   <img src="https://img.shields.io/badge/platform-macOS-000000.svg" alt="macOS">
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-Claude%20%7C%20Codex%20%7C%20Antigravity-7C3AED.svg" alt="MCP Compatible"></a>
+  <a href="https://glama.ai/mcp/servers/thoughtpunch/murmurs"><img src="https://glama.ai/mcp/servers/thoughtpunch/murmurs/badges/score.svg" alt="Glama MCP Server"></a>
   <img src="https://img.shields.io/badge/core%20deps-0%20(stdlib%20only)-10B981.svg" alt="Zero Dependencies">
 </p>
 
@@ -37,12 +39,28 @@
 - **Strictly read-only.** Apple's `CloudRecordings.db` is opened `mode=ro` and snapshotted via SQLite's Online Backup API into a temporary copy that is deleted immediately. Your Voice Memos library is never modified.
 - **Zero core dependencies.** Pure Python 3.10+ standard library for the library and CLI. The MCP server is an optional extra (`murmurs[mcp]`).
 - **Handles both `.m4a` and `.qta`.** Seeks ISO-BMFF `tsrp` boxes in `.m4a` files and QuickTime `meta → keys/ilst/data` atoms (`com.apple.VoiceMemos.tsrp`) in `.qta` files without reading audio streams.
-- **Fast stdlib SQLite FTS5 cache.** Single-snapshot sync into `~/Library/Caches/murmurs/index.sqlite` (`0600`) with instant FTS5 search, automatic pruning of deleted/Recently Deleted memos, and zero extra dependencies.
+- **Fast stdlib SQLite FTS5 cache.** Single-snapshot sync into `~/Library/Caches/murmurs/murmurs-index.sqlite` (`0600`) with instant FTS5 search, automatic pruning of deleted/Recently Deleted memos, and zero extra dependencies.
 - **First-class AI assistant integration.** Ships with a read-only stdio MCP server (annotated tools, resource, and prompts), an [Agent Skill](https://agentskills.io), and ready-to-use slash commands for **Claude Code**, **OpenAI Codex**, and **Google Antigravity (`agy`)**.
 
 ---
 
 ## Quick Start
+
+**Homebrew (macOS CLI + MCP server):**
+
+```sh
+brew install thoughtpunch/tap/murmurs
+```
+
+**PyPI / `uv` (zero-clone MCP or CLI):**
+
+```sh
+pip install murmurs                          # CLI + Python library only (zero dependencies)
+uv tool install "murmurs[mcp]"               # CLI + MCP server
+uvx --from "murmurs[mcp]" murmurs mcp        # Zero-clone stdio MCP server
+```
+
+**From source + Claude Code / Codex / Antigravity setup (adds skill + slash commands):**
 
 ```sh
 git clone https://github.com/thoughtpunch/murmurs && cd murmurs
@@ -52,7 +70,7 @@ git clone https://github.com/thoughtpunch/murmurs && cd murmurs
 ./install.sh
 ```
 
-Or install only what you need:
+Or install only what you need from a checkout:
 
 ```sh
 uv tool install .              # CLI + Python library only (zero dependencies)
@@ -92,6 +110,21 @@ agy mcp add murmurs -- murmurs mcp
 ```
 
 **JSON Configuration (Claude Desktop, Cursor, Antigravity `mcp_config.json`, generic MCP clients)**
+
+Zero-clone via PyPI (`uvx`):
+
+```json
+{
+  "mcpServers": {
+    "murmurs": {
+      "command": "uvx",
+      "args": ["--from", "murmurs[mcp]", "murmurs", "mcp"]
+    }
+  }
+}
+```
+
+Or using an installed `murmurs` binary (via Homebrew or `uv tool install`):
 
 ```json
 {
@@ -261,3 +294,5 @@ were used to cross-check this implementation.
 ## License
 
 [MIT](LICENSE) © 2026 thoughtpunch
+
+<!-- mcp-name: io.github.thoughtpunch/murmurs -->
