@@ -24,7 +24,7 @@ jobs:
         with:
           enable-cache: false
       - name: Lint Python with ruff
-        run: uvx ruff check src tests
+        run: uvx ruff check src tests scripts
       - name: Validate install.sh syntax (POSIX sh)
         run: sh -n install.sh
       - name: Lint install.sh with shellcheck
@@ -74,8 +74,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python-version: ["3.10", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7

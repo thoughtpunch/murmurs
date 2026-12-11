@@ -6,10 +6,16 @@
 
 ## Prerequisites
 
-1. Install `murmurs` with the `mcp` extra:
+1. Run zero-clone via PyPI (`uvx`) or install `murmurs` with the `mcp` extra:
 
    ```sh
-   uv tool install ".[mcp]"
+   # Zero-clone (no local install needed):
+   uvx --from "murmurs[mcp]" murmurs mcp
+
+   # Persistent install via PyPI or Homebrew:
+   uv tool install "murmurs[mcp]"
+   # or:
+   brew install thoughtpunch/tap/murmurs
    # or from a local checkout for development:
    uv tool install --force --editable ".[mcp]"
    ```

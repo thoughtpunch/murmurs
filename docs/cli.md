@@ -12,7 +12,7 @@ murmurs [--version] [--library PATH] [--cache PATH] [--include-deleted] <command
 |---|---|---|
 | `--version` | — | Print `murmurs <version>` and exit |
 | `--library PATH` | `~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings` | Apple Voice Memos Recordings directory |
-| `--cache PATH` | `$MURMURS_CACHE` or `~/Library/Caches/murmurs` | SQLite FTS5 cache directory (`index.sqlite`) |
+| `--cache PATH` | `$MURMURS_CACHE` or `~/Library/Caches/murmurs` | SQLite FTS5 cache directory (`murmurs-index.sqlite`) |
 | `--include-deleted` | `false` | Include recordings currently in Apple Voice Memos' **Recently Deleted** trash (`ZEVICTIONDATE IS NOT NULL`) |
 
 ### Environment Variables
