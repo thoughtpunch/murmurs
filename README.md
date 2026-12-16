@@ -34,6 +34,8 @@
 ---
 
 ## Why murmurs?
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-thoughtpunch-murmurs-b9c2de0e/badge.svg)](https://www.tensorblock.co/mcp/servers/github-thoughtpunch-murmurs-b9c2de0e)
+
 
 - **Zero transcription.** Apple transcribes Voice Memos on-device and embeds the timestamped text inside each audio file. `murmurs` extracts it directly—nothing is uploaded and no AI model runs.
 - **Strictly read-only.** Apple's `CloudRecordings.db` is opened `mode=ro` and snapshotted via SQLite's Online Backup API into a temporary copy that is deleted immediately. Your Voice Memos library is never modified.
